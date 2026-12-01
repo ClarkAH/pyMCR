@@ -6,6 +6,15 @@ __pycache__/
 #VS Code Files
 .vscode/
 
+# Image and data files saved from Jupyter
+*.eps
+*.xlsx
+*.pickle
+
+# Old Examples and outputs
+Examples/Old/
+Examples/outputs/*
+
 # C extensions
 *.so
 
@@ -65,7 +74,8 @@ instance/
 .scrapy
 
 # Sphinx documentation
-#docs/_build/
+docs/_build/
+docs/_static/
 
 # PyBuilder
 target/

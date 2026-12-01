@@ -1,15 +1,11 @@
 .. -*- mode: rst -*-
 
-.. image:: https://img.shields.io/travis/CCampJr/pyMCR/master.svg
-    :alt: Travis branch
-    :target: https://travis-ci.org/CCampJr/pyMCR
-
-.. image:: https://ci.appveyor.com/api/projects/status/ajld1bj7jo4oweio/branch/master?svg=true
-    :alt: AppVeyor branch
-    :target: https://ci.appveyor.com/project/CCampJr/pyMCR
-
-.. image:: https://img.shields.io/codecov/c/github/CCampJr/pyMCR/master.svg
-    :alt: Codecov branch
+.. image:: https://github.com/CCampJr/pyMCR/actions/workflows/python-app.yml/badge.svg
+    :alt: pytest
+    :target: https://github.com/CCampJr/pyMCR/actions/workflows/python-app.yml
+    
+.. image:: https://codecov.io/gh/CCampJr/pyMCR/branch/master/graph/badge.svg
+    :alt: Codecov
     :target: https://codecov.io/gh/CCampJr/pyMCR
 
 .. image:: https://img.shields.io/pypi/pyversions/pyMCR.svg
@@ -17,25 +13,31 @@
     :target: https://pypi.org/project/pyMCR/
 
 .. image:: https://img.shields.io/pypi/v/pyMCR.svg
-    :alt: PyPI
+    :alt: PyPI Project Page
     :target: https://pypi.org/project/pyMCR/
+
+.. image:: https://anaconda.org/conda-forge/pymcr/badges/version.svg
+    :alt: Anaconda Cloud
+    :target: https://anaconda.org/conda-forge/pymcr
 
 .. image:: https://img.shields.io/badge/License-NIST%20Public%20Domain-green.svg
     :alt: NIST Public Domain
-    :target: https://github.com/CCampJr/pyMCR/blob/master/LICENSE.md
+    :target: https://github.com/usnistgov/pyMCR/blob/master/LICENSE.md
 
 pyMCR: Multivariate Curve Resolution in Python
 ===============================================================
 
-**Note: Version 0.2.* is a total re-write from Version 0.1.* and is not
-compatible.**
+Documentation available online at https://pages.nist.gov/pyMCR
+
+Software DOI: https://doi.org/10.18434/M32064
+
+Manuscript DOI: https://doi.org/10.6028/jres.124.018
 
 pyMCR is a small package for performing multivariate curve resolution.
-Currently, it implements a simple alternating least squares method
-(i.e., MCR-ALS).
+Currently, it implements a simple alternating regression scheme (MCR-AR). The most common
+implementation is with ordinary least-squares regression, MCR-ALS.
 
-MCR-ALS, in general, is a constrained implementation of alternating
-least squares (ALS) nonnegative matrix factorization (NMF). Historically,
+MCR with non-negativity constraints on both matrices is the same as non-negative matrix factorization (NMF). Historically,
 other names were used for MCR as well:
 
 -   Self modeling mixture analysis (SMMA)
@@ -58,10 +60,20 @@ Available methods:
 
     -   Non-negativity
     -   Normalization
+    -   Zero end-points
+    -   Zero (approx) end-points of cumulative summation (can specify nodes as well)
+    -   Non-negativity of cumulative summation
+    -   Compress or cut values above or below a threshold value
+    -   Replace sum-across-features samples (e.g., 0 concentration) with prescribed target
+    -   Enforce a plane ("planarize"). E.g., a concentration image is a plane.
 
 -   Error metrics / Loss function
 
     -   Mean-squared error
+
+-   Other options
+
+    -   Fix known targets (C and/or ST, and let others vary)
 
 What it **does** do:
 
@@ -69,7 +81,14 @@ What it **does** do:
     This is the core the MCR-ALS methods.
 -   Enable the application of certain constraints (currently): sum-to-one, 
     non-negativity, normalization, maximum limits (closure)
--   Estimate the number of components in the data using SVD and the SIMPLISMA Algorithm
+
+What it **does not** do:
+
+-   Estimate the number of components in the sample. This is a bonus feature in 
+    some more-advanced MCR-ALS packages.
+
+    - In MATLAB: https://mcrals.wordpress.com/
+    - In R: https://cran.r-project.org/web/packages/ALS/index.html
 
 Dependencies
 ------------
@@ -79,15 +98,17 @@ packages may work.
 
 -   python >= 3.4
     
-    - Tested with 3.4.6, 3.5.4, 3.6.3, 3.6.5
+    - Tested with 3.4.6, 3.5.4, 3.6.3, 3.6.5, 3.7.1
 
 -   numpy (1.9.3)
     
-    - Tested with 1.12.1, 1.13.1, 1.13.3, 1.14.3
+    - Tested with 1.12.1, 1.13.1, 1.13.3, 1.14.3, 1.14.6
 
 -   scipy (1.0.0)
 
-    - Tested with 1.0.0 and 1.0.1
+    - Tested with 1.0.0, 1.0.1, 1.1.0
+
+-   scikit-learn, optional (0.2.0)
 
 Known Issues
 ------------
@@ -114,7 +135,7 @@ Using pip (soft install [can update with git])
     
     # Make new directory for pyMCR and enter it
     # Clone from github
-    git clone https://github.com/CCampJr/pyMCR
+    git clone https://github.com/usnistgov/pyMCR
 
     # Only Python 3.* installed
     pip install -e .
@@ -128,14 +149,14 @@ Using pip (soft install [can update with git])
 Using setuptools
 ~~~~~~~~~~~~~~~~
 
-You will need to `download the repository <https://github.com/CCampJr/pyMCR>`_
+You will need to `download the repository <https://github.com/usnistgov/pyMCR>`_
 or clone the repository with git:
 
 .. code::
     
     # Make new directory for pyMCR and enter it
     # Clone from github
-    git clone https://github.com/CCampJr/pyMCR
+    git clone https://github.com/usnistgov/pyMCR
 
 Perform the install:
 
@@ -143,13 +164,51 @@ Perform the install:
 
     python setup.py install
 
+Logging
+--------
+
+**New in pyMCR 0.4.*, the logging module is now automatically loaded and setup during import (via __init__.py) to print messages**. You do not need to do the logger setup below.
+
+
+**New in pyMCR 0.3.1**, Python's native logging module is now used to capture messages. Though this is not as 
+convenient as print() statements, it has many advantages.
+
+- Logging module docs: https://docs.python.org/3.7/library/logging.html
+- Logging tutorial: https://docs.python.org/3.7/howto/logging.html#logging-basic-tutorial
+- Logging cookbook: https://docs.python.org/3.7/howto/logging-cookbook.html#logging-cookbook
+
+A simple example that prints simplified logging messages to the stdout (command line):
+
+.. code:: python
+
+    import sys
+    import logging
+    
+    # Need to import pymcr or mcr prior to setting up the logger
+    from pymcr.mcr import McrAR
+
+    logger = logging.getLogger('pymcr')
+    logger.setLevel(logging.DEBUG)
+
+    # StdOut is a "stream"; thus, StreamHandler
+    stdout_handler = logging.StreamHandler(stream=sys.stdout)
+
+    # Set the message format. Simple and removing log level or date info
+    stdout_format = logging.Formatter('%(message)s')  # Just a basic message akin to print statements
+    stdout_handler.setFormatter(stdout_format)
+
+    logger.addHandler(stdout_handler)
+
+    # Begin your code for pyMCR below
+    
+
 Usage
 -----
 
 .. code:: python
 
-    from pymcr.mcr import McrAls
-    mcrals = McrAls()
+    from pymcr.mcr import McrAR
+    mcrar = McrAR()
     
     # MCR assumes a system of the form: D = CS^T
     #
@@ -161,22 +220,35 @@ Usage
     # initial_conc [n_pixels, n_components]   ## C in the literature
 
     # If you have an initial estimate of the spectra
-    mcrals.fit(D, ST=initial_spectra)
+    mcrar.fit(D, ST=initial_spectra)
 
     # Otherwise, if you have an initial estimate of the concentrations
-    mcrals.fit(D, C=initial_conc)
+    mcrar.fit(D, C=initial_conc)
 
-Examples
---------
+Example Results
+---------------
 
-Command line and Jupyter notebook examples are provided in the ``Examples/`` folder.
+Command line and Jupyter notebook examples are provided in the ``Examples/`` folder. Examples of instantiating
+the McrAR class with different regressors available in the `documentation <https://pages.nist.gov/pyMCR>`_ .
 
 From ``Examples/Demo.ipynb``:
 
 .. image:: ./Examples/mcr_spectra_retr.png
 
 .. image:: ./Examples/mcr_conc_retr.png
-    
+
+
+Citing this Software
+--------------------
+
+If you use *pyMCR*, citing the following article is much appreciated:
+
+-   `C. H. Camp Jr., "pyMCR: A Python Library for Multivariate Curve Resolution 
+    Analysis with Alternating Regression (MCR-AR)", Journal of Research of 
+    National Institute of Standards and Technology 124, 1-10 (2019)
+    <https://doi.org/10.6028/jres.124.018>`_.
+
+
 References
 ----------
 
@@ -225,4 +297,3 @@ Contributors
 
 -   Charles H Camp Jr
 -   Charles Le Losq (charles.lelosq@anu.edu.au)
--   Adam H Clark (adam.clark@psi.ch)
