@@ -121,37 +121,27 @@ What it **does not** do:
 Logging
 -------
 
-**New in pyMCR 0.3.1**, Python's native logging module is now used to capture messages. Though this is not as 
-convenient as print() statements, it has many advantages.
+pyMCR reports progress through Python's native logging module (loggers
+``pymcr``, ``pymcr.mcr``, ``pymcr.simplisma``, ...). Importing pyMCR does
+not configure logging, so by default only warnings are shown.
 
-- Logging module docs: https://docs.python.org/3.7/library/logging.html
-- Logging tutorial: https://docs.python.org/3.7/howto/logging.html#logging-basic-tutorial
-- Logging cookbook: https://docs.python.org/3.7/howto/logging-cookbook.html#logging-cookbook
-
-A simple example that prints simplified logging messages to the stdout (command line):
+-   ``McrAR.fit(..., verbose=True)`` and ``simplisma.pure(..., verbose=True)``
+    print their messages (iterations, exit reason, selected variables) to
+    stdout.
+-   To see all messages, including the exit reason of every fit, or to send
+    them elsewhere, configure logging; pyMCR then uses that configuration:
 
 .. code:: python
 
-    import sys
     import logging
-    
-    # Need to import pymcr or mcr prior to setting up the logger
-    from pymcr.mcr import McrAR
-
+    logging.basicConfig(level=logging.INFO, format='%(message)s')   # all INFO messages
+    # or only pyMCR's, e.g. to a file:
     logger = logging.getLogger('pymcr')
-    logger.setLevel(logging.DEBUG)
+    logger.setLevel(logging.INFO)
+    logger.addHandler(logging.FileHandler('pymcr.log'))
 
-    # StdOut is a "stream"; thus, StreamHandler
-    stdout_handler = logging.StreamHandler(stream=sys.stdout)
-
-    # Set the message format. Simple and removing log level or date info
-    stdout_format = logging.Formatter('%(message)s')  # Just a basic message akin to print statements
-    stdout_handler.setFormatter(stdout_format)
-
-    logger.addHandler(stdout_handler)
-
-    # Begin your code for pyMCR below
-    
+- Logging module docs: https://docs.python.org/3/library/logging.html
+- Logging tutorial: https://docs.python.org/3/howto/logging.html#logging-basic-tutorial
 
 Basic Usage
 -----------

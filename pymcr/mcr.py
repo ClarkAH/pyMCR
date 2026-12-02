@@ -8,6 +8,7 @@ from pymcr.regressors import OLS, NNLS
 from pymcr.constraints import ConstraintNorm
 from pymcr.constraints import ConstraintNonneg
 from pymcr.metrics import mse
+from pymcr._verbose import with_verbose_output as _with_verbose_output
 
 _INIT_METHODS = ('simplisma', 'spa', 'efa')
 
@@ -389,6 +390,7 @@ class McrAR:
         else:
             return ([val > x for x in self.err].count(True) == 0)
 
+    @_with_verbose_output('pymcr.mcr')
     def fit(self, D, C=None, ST=None, st_fix=None, c_fix=None, c_first=True,
             verbose=False, post_iter_fcn=None, post_half_fcn=None,
             init=None, n_components=None, simplisma_noise=5.0, sigma=None):
@@ -479,17 +481,19 @@ class McrAR:
             ST_opt_, obeys them. Components listed in c_fix / st_fix keep
             their given values.
 
-        -   pyMCR (>= 0.3.1) uses the native Python logging module
-            rather than print statements; thus, to see the messages, one will
-            need to log-to-file or stream to stdout. More info is available in
-            the docs.
+        -   pyMCR uses the native Python logging module (logger
+            'pymcr.mcr'). With verbose=True the iteration and exit messages
+            are printed to stdout, unless logging has been configured, in
+            which case that configuration is used. With verbose=False only
+            the exit reason is logged (level INFO), which is shown only if
+            logging is configured to show INFO messages.
 
         """
         D = _np.asanyarray(D)
         if init is None:
             self.init_idx_ = None
 
-        # Per-iteration messages only when verbose (logger level untouched)
+        # Per-iteration messages only when verbose (printed: pymcr._verbose)
         def log_iter(*args):
             if verbose:
                 _logger.info(*args)

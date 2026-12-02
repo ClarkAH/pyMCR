@@ -16,6 +16,7 @@ import numpy as _np
 from pymcr.regressors import NNLS
 from pymcr.constraints import ConstraintNorm
 from pymcr.metrics import lof
+from pymcr._verbose import with_verbose_output as _with_verbose_output
 
 __all__ = ['simplisma', 'svd']
 
@@ -170,6 +171,7 @@ class simplisma:
         _logger.info('Performing Simplisma')
 
     @staticmethod
+    @_with_verbose_output('pymcr.simplisma')
     def pure(D, nr, error, lcf_flag, *, plot=True, verbose=True):
         """
         SIMPLISMA purest-variable selection.
@@ -193,8 +195,9 @@ class simplisma:
             If False, no figures are drawn and plt.show() is not called.
             Default True.
         verbose : bool, keyword-only
-            Log the selected variables at INFO level on the 'pymcr.simplisma'
-            logger. Default True.
+            Print the selected variables (INFO messages on the
+            'pymcr.simplisma' logger, shown on stdout unless logging has
+            been configured, which is then used instead). Default True.
 
         Returns
         -------

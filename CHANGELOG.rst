@@ -21,8 +21,12 @@ Unreleased
     estimates violated their constraints
 -   ``NNLS.residual_`` is the residual 2-norm (as returned by
     scipy.optimize.nnls), also with weights
--   ``fit`` no longer changes the ``pymcr`` logger level; ``verbose`` only
-    controls whether iteration messages are emitted
+-   Importing pyMCR no longer configures logging (it used to set the
+    ``pymcr`` logger to DEBUG and attach a stdout handler, so every fit
+    printed messages). By default only warnings are shown;
+    ``McrAR.fit(..., verbose=True)`` and ``simplisma.pure(..., verbose=True)``
+    print their messages to stdout, and a user's logging configuration is
+    respected. ``fit`` no longer changes the logger level
 
 **Initialization and number of components**
 

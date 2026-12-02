@@ -1,15 +1,12 @@
 SETUP = """# --- Setup (the same in every notebook) ---------------------------------------
-import os, sys, time, logging
+import os, sys, time
 sys.path.insert(0, os.path.abspath(os.path.join('..', '..')))  # use the pyMCR in this repository
 
 import numpy as np                 # arrays and maths
 import matplotlib.pyplot as plt    # plotting
 import cu_tpr_simulation as sim    # the simulated example experiment (file in this folder)
-import pymcr
+import pymcr                       # quiet by default; fit(..., verbose=True) prints progress
 
-# pyMCR reports progress through Python's logging system. Show only warnings.
-# (This must come after 'import pymcr', which sets its own level.)
-logging.getLogger('pymcr').setLevel(logging.WARNING)
 plt.rcParams.update({'figure.dpi': 90, 'axes.grid': True, 'grid.alpha': 0.3})"""
 
 MCR_SETTINGS_NOTE = """> **About the McrAR settings used below.** By default McrAR stops early, e.g. as soon as the

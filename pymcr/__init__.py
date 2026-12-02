@@ -5,22 +5,17 @@ from . import metrics
 from . import regressors
 from . import condition
 
-import sys
 import logging as _logging
 
 from ._version import __version__
 
-_logger = _logging.getLogger('pymcr')
-_logger.setLevel(_logging.DEBUG)
-
-# StdOut is a "stream"; thus, StreamHandler
-stdout_handler = _logging.StreamHandler(stream=sys.stdout)
-
-# Set the message format. Simple and removing log level or date info
-stdout_format = _logging.Formatter('%(message)s')  # Just a basic message akin to print statements
-stdout_handler.setFormatter(stdout_format)
-
-_logger.addHandler(stdout_handler)
+# Libraries should not configure logging (level, handlers) on import: that is
+# the application's choice. Only a NullHandler is added, so by default only
+# warnings are shown. Functions with verbose=True print their messages
+# themselves (pymcr._verbose); to see all messages, configure logging, e.g.
+# logging.basicConfig(level=logging.INFO) or
+# logging.getLogger('pymcr').setLevel(logging.INFO) plus a handler.
+_logging.getLogger('pymcr').addHandler(_logging.NullHandler())
 
 
 from . import simplisma
