@@ -34,7 +34,7 @@ Software DOI: https://doi.org/10.18434/M32064
 Manuscript DOI: https://doi.org/10.6028/jres.124.018
 
 pyMCR is a small package for performing multivariate curve resolution.
-Currently, it implements a simple alternating regression scheme (MCR-AR). The most common
+It implements an alternating regression scheme (MCR-AR). The most common
 implementation is with ordinary least-squares regression, MCR-ALS.
 
 MCR with non-negativity constraints on both matrices is the same as non-negative matrix factorization (NMF). Historically,
@@ -43,23 +43,38 @@ other names were used for MCR as well:
 -   Self modeling mixture analysis (SMMA)
 -   Self modeling curve resolution (SMCR)
 
+This version adds tools aimed at time- and temperature-resolved spectroscopy,
+in particular in-situ X-ray absorption spectroscopy (XAS/QEXAFS) with tens of
+thousands of spectra: component-number estimation, automatic initialization,
+chemical constraints, kinetic (hard-soft) modelling of reactions and
+crystallisation, weighting by measured uncertainties, ambiguity analysis
+and XAS fit-quality metrics. See the
+`XAS tutorial notebooks <./Examples/xas_tutorial>`_.
+
 Available methods:
 
 -   Regressors:
 
     -   `Ordinary least squares <https://docs.scipy.org/doc/scipy/reference/generated/scipy.linalg.lstsq.html>`_ (default)
-    -   `Non-negatively constrained least squares 
-        <https://docs.scipy.org/doc/scipy/reference/generated/scipy.optimize.nnls.html>`_
-    -   Native support for `scikit-learn linear model regressors 
+    -   Non-negatively constrained least squares (``NNLS``). Exact, with the
+        same solutions as `scipy.optimize.nnls
+        <https://docs.scipy.org/doc/scipy/reference/generated/scipy.optimize.nnls.html>`_,
+        but solving all spectra together (much faster for large datasets)
+    -   Weighted versions of both, with per-spectrum, per-energy or
+        per-element weights
+    -   Native support for `scikit-learn linear model regressors
         <http://scikit-learn.org/stable/modules/linear_model.html>`_
-        (e.g., `LinearRegression <http://scikit-learn.org/stable/modules/linear_model.html#ordinary-least-squares>`_, 
-        `RidgeRegression <http://scikit-learn.org/stable/modules/linear_model.html#ridge-regression>`_, 
+        (e.g., `LinearRegression <http://scikit-learn.org/stable/modules/linear_model.html#ordinary-least-squares>`_,
+        `RidgeRegression <http://scikit-learn.org/stable/modules/linear_model.html#ridge-regression>`_,
         `Lasso <http://scikit-learn.org/stable/modules/linear_model.html#lasso>`_)
 
 -   Constraints
 
     -   Non-negativity
-    -   Normalization
+    -   Normalization (e.g., closure: fractions sum to one)
+    -   Equality: known values of C or S^T (``ConstraintEqual``)
+    -   Unimodality, e.g. of intermediates (``ConstraintUnimodal``)
+    -   Kinetic models (``ConstraintKinetic``, see below)
     -   Zero end-points
     -   Zero (approx) end-points of cumulative summation (can specify nodes as well)
     -   Non-negativity of cumulative summation
@@ -67,25 +82,80 @@ Available methods:
     -   Replace sum-across-features samples (e.g., 0 concentration) with prescribed target
     -   Enforce a plane ("planarize"). E.g., a concentration image is a plane.
 
--   Error metrics / Loss function
+-   Kinetic (hard-soft) modelling (``ConstraintKinetic``, ``pymcr.kinetics``)
 
-    -   Mean-squared error
+    -   The concentrations follow a kinetic model at every iteration; the
+        spectra stay free. Gives rate constants and activation energies and
+        removes most of the rotational ambiguity
+    -   Ready-made models: first-order and general mass-action reaction
+        networks (written as equations, e.g. ``'I + Z -> 2 Z'``),
+        Finke-Watzky nucleation and autocatalytic growth, solid-state models
+        (Avrami/JMAK, Prout-Tompkins, reaction order, contracting geometry,
+        diffusion, Sestak-Berggren) and the Gualtieri crystallisation model;
+        or any function ``params -> C``
+    -   Arrhenius temperature dependence for isothermal runs or temperature
+        programs of any shape; several experiments fitted together with
+        shared or per-run parameters; smoothing of measured temperature
+        logs (``smooth_temperature``)
+    -   Parameter uncertainties and correlations; a fast, robust parameter
+        fit (reused Jacobians, scaled parameters)
+
+-   Regularization
+
+    -   Minimum-volume regularization (``McrAR(mvr=...)``)
+
+-   Initialization (``McrAR.fit(D, init=..., n_components=...)``)
+
+    -   SIMPLISMA, successive projection algorithm (SPA), evolving factor
+        analysis (EFA)
+
+-   Factor analysis (``pymcr.factor``)
+
+    -   Number of components: Malinowski real error, IND and F-test
+        (``rank_statistics``); singular values (``simplisma.svd``)
+    -   Evolving factor analysis (``efa``)
+    -   Target testing of reference spectra with SPOIL (``target_transform``)
+
+-   Measurement uncertainties (``McrAR.fit(D, ..., sigma=...)``)
+
+    -   Weighted MCR-ALS with a scalar, per-spectrum, per-energy or
+        per-element uncertainty
+    -   Noise models: separable approximation of a measured uncertainty,
+        uncertainty floor (``pymcr.noise``)
+
+-   Error metrics / fit quality (``pymcr.metrics``)
+
+    -   Mean-squared error (default loss function)
+    -   Lack of fit (LOF), R-factor (as in Athena/Larch linear-combination
+        fitting), variance explained, chi-square and reduced chi-square, for
+        the whole dataset, per spectrum or per energy; ``fit_report``
+
+-   Rotational ambiguity
+
+    -   MCR-BANDS feasible ranges (``pymcr.ambiguity.mcr_bands``)
 
 -   Other options
 
     -   Fix known targets (C and/or ST, and let others vary)
+    -   Read and write text files with the energy in the first column and one
+        spectrum per column (``pymcr.fileio.load_columns``, ``save_columns``)
 
 What it **does** do:
 
--   Approximate the concentration and spectral matrices via minimization routines. 
+-   Approximate the concentration and spectral matrices via minimization routines.
     This is the core the MCR-ALS methods.
--   Enable the application of certain constraints (currently): sum-to-one, 
-    non-negativity, normalization, maximum limits (closure)
+-   Enable the application of constraints: sum-to-one (closure),
+    non-negativity, normalization, maximum limits, known values,
+    unimodality and kinetic models.
+-   Help choose the number of components and the initial estimates, and
+    assess the fit quality and the rotational ambiguity of the result.
 
 What it **does not** do:
 
--   Estimate the number of components in the sample. This is a bonus feature in 
-    some more-advanced MCR-ALS packages.
+-   Decide the number of components for you. The statistical tests count
+    independent signals, which can include instrumental or thermal effects
+    as well as chemical species, so the choice needs judgement.
+-   Provide a graphical user interface. For other MCR-ALS packages see:
 
     - In MATLAB: https://mcrals.wordpress.com/
     - In R: https://cran.r-project.org/web/packages/ALS/index.html
@@ -97,18 +167,24 @@ Dependencies
 packages may work.
 
 -   python >= 3.4
-    
-    - Tested with 3.4.6, 3.5.4, 3.6.3, 3.6.5, 3.7.1
+
+    - Tested with 3.4.6, 3.5.4, 3.6.3, 3.6.5, 3.7.1; the current development
+      version with 3.12
 
 -   numpy (1.9.3)
-    
-    - Tested with 1.12.1, 1.13.1, 1.13.3, 1.14.3, 1.14.6
+
+    - Tested with 1.12.1, 1.13.1, 1.13.3, 1.14.3, 1.14.6; the current
+      development version with 2.4
 
 -   scipy (1.0.0)
 
-    - Tested with 1.0.0, 1.0.1, 1.1.0
+    - Tested with 1.0.0, 1.0.1, 1.1.0; the current development version
+      with 1.17
 
--   scikit-learn, optional (0.2.0)
+-   matplotlib, optional: plots in ``pymcr.simplisma`` and the example
+    notebooks
+
+-   scikit-learn, optional (0.2.0): only for scikit-learn regressors
 
 Known Issues
 ------------
@@ -202,6 +278,15 @@ A simple example that prints simplified logging messages to the stdout (command 
     # Begin your code for pyMCR below
     
 
+To show only warnings (e.g. in notebooks), set the level **after** importing pyMCR,
+because the import sets it:
+
+.. code:: python
+
+    import logging
+    import pymcr
+    logging.getLogger('pymcr').setLevel(logging.WARNING)
+
 Usage
 -----
 
@@ -209,7 +294,7 @@ Usage
 
     from pymcr.mcr import McrAR
     mcrar = McrAR()
-    
+
     # MCR assumes a system of the form: D = CS^T
     #
     # Data that you will provide (hyperspectral context):
@@ -225,11 +310,72 @@ Usage
     # Otherwise, if you have an initial estimate of the concentrations
     mcrar.fit(D, C=initial_conc)
 
+A typical set-up for normalized XAS spectra (one spectrum per row of ``D``),
+with an automatic initial estimate, closure and measured uncertainties:
+
+.. code:: python
+
+    from pymcr.mcr import McrAR
+    from pymcr.regressors import NNLS
+    from pymcr.constraints import ConstraintNonneg, ConstraintNorm
+    from pymcr.noise import separable_sigma
+    from pymcr.metrics import fit_report
+
+    sigma_model, info = separable_sigma(sigma_measured)   # smooth noise model
+
+    mcrar = McrAR(c_regr=NNLS(), st_regr=NNLS(), max_iter=300,
+                  c_constraints=[ConstraintNonneg(), ConstraintNorm()],
+                  st_constraints=[ConstraintNonneg()])
+    mcrar.fit(D, init='spa', n_components=3, sigma=sigma_model)
+
+    report = fit_report(mcrar.C_opt_, mcrar.ST_opt_, D, mcrar.D_opt_,
+                        sigma=sigma_model)
+    print(report['lof'], report['r_factor'], report['reduced_chi_square'])
+
+A kinetic (hard-soft) fit, e.g. precursor -> intermediate, then nucleation
+and autocatalytic growth, for several isothermal runs stacked in ``D`` (time
+``t`` restarting at every run, temperature in kelvin):
+
+.. code:: python
+
+    from pymcr.constraints import ConstraintKinetic
+    from pymcr.kinetics import MassActionKinetics
+
+    mech = MassActionKinetics(t, ['P -> I', 'I -> Z', 'I + Z -> 2 Z'],
+                              rate_names=['1', 'n', 'g'],
+                              temperature=T_kelvin, runs=run_number)
+    kin = ConstraintKinetic(mech, mech.pack({'log10_k1': -1.5, 'log10_kn': -5,
+                                             'log10_kg': -2, 'Ea1': 50,
+                                             'Ean': 50, 'Eag': 50}))
+    hs = McrAR(c_regr=NNLS(), st_regr=NNLS(), max_iter=100,
+               c_constraints=[ConstraintNonneg(), kin],
+               st_constraints=[ConstraintNonneg()])
+    hs.fit(D, ST=mcrar.ST_opt_)              # start from a soft MCR result
+    print(mech.as_dict(kin.params_), kin.params_std_)
+
+For a measured temperature log, pass
+``pymcr.kinetics.smooth_temperature(t, T, runs=run_number)`` instead of the raw
+readings.
+
 Example Results
 ---------------
 
 Command line and Jupyter notebook examples are provided in the ``Examples/`` folder. Examples of instantiating
 the McrAR class with different regressors available in the `documentation <https://pages.nist.gov/pyMCR>`_ .
+
+``Examples/xas_tutorial/`` contains a series of executed notebooks on in-situ
+XAS data, from the basics of MCR-ALS to a complete analysis. They use a
+simulated Cu K-edge QEXAFS experiment (temperature-programmed reduction of
+CuO in H2) and a simulated Zn K-edge experiment (crystallisation of the
+metal-organic framework ZIF-8 at four temperatures), both also provided as
+tab-separated text files:
+
+-   ``00`` the example dataset; ``01`` MCR-ALS basics and fit quality;
+    ``02`` number of components and initialization; ``03`` constraints;
+    ``04`` measured uncertainties; ``05`` kinetic hard-soft MCR;
+    ``06`` rotational ambiguity and minimum-volume MCR; ``07`` large
+    datasets; ``08`` a complete workflow; ``09`` kinetic models
+    (nucleation and growth, several temperatures)
 
 From ``Examples/Demo.ipynb``:
 

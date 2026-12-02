@@ -5,12 +5,106 @@ import numpy as _np
 import logging as _logging
 
 from pymcr.regressors import OLS, NNLS
+from pymcr.constraints import ConstraintNorm
 from pymcr.constraints import ConstraintNonneg
 from pymcr.metrics import mse
 
+_INIT_METHODS = ('simplisma', 'spa', 'efa')
+
+
+def _check_init_data(D, n_components, init, max_offset=0):
+    """ Validate D and n_components for an automatic initializer """
+    D = _np.asarray(D, dtype=float)
+    if D.ndim != 2:
+        raise ValueError('D must be a 2D array (n_samples, n_features) for '
+                         'initialization; got shape {}'.format(D.shape))
+    if not _np.all(_np.isfinite(D)):
+        raise ValueError('D contains NaN or inf; cannot initialize')
+    n_samples, n_features = D.shape
+
+    if (isinstance(n_components, (bool, _np.bool_)) or
+            not isinstance(n_components, (int, _np.integer))):
+        raise TypeError('n_components must be an integer when '
+                        "init={!r}; got {!r}".format(init, n_components))
+    max_components = min(n_samples, n_features) - max_offset
+    if not 1 <= n_components <= max_components:
+        raise ValueError('n_components must satisfy 1 <= n_components <= '
+                         'min(n_samples, n_features){} = {}; got {}'.format(
+                             ' - 1' if max_offset else '', max_components,
+                             n_components))
+    return D
+
+
+def _simplisma_init_st(D, n_components, noise=5.0, return_idx=False):
+    """
+    Initial S^T estimate from SIMPLISMA, without plotting or printing.
+
+    Parameters
+    ----------
+    D : ndarray
+        Data matrix, shape (n_samples, n_features)
+
+    n_components : int
+        Number of pure components to select (1 <= n_components <=
+        min(n_samples, n_features))
+
+    noise : float
+        SIMPLISMA allowed-noise offset, in percent of the maximum mean
+        spectrum value (>= 0).
+
+    return_idx : bool
+        Also return the selected sample indices
+
+    Returns
+    -------
+    ST : ndarray
+        Shape (n_components, n_features). Each row is one of the purest
+        sample spectra (rows) of D.
+    idx : list of int
+        Only if return_idx: the selected rows of D
+    """
+    from pymcr.simplisma import _purest_variables
+
+    D = _check_init_data(D, n_components, 'simplisma')
+    if (isinstance(noise, (bool, _np.bool_)) or
+            not isinstance(noise, (int, float, _np.integer, _np.floating)) or
+            not _np.isfinite(noise) or noise < 0):
+        raise ValueError('simplisma_noise must be a finite number >= 0; '
+                         'got {!r}'.format(noise))
+
+    # SIMPLISMA selects columns of (n_features, n_samples) data
+    idx = _purest_variables(D.T, int(n_components), float(noise))
+    ST = D[idx]
+    return (ST, idx) if return_idx else ST
+
+
+def _spa_init_st(D, n_components):
+    """ Initial S^T from SPA (preconditioned); returns (ST, idx) """
+    from pymcr.spa import spa
+
+    D = _check_init_data(D, n_components, 'spa')
+    idx = spa(D, int(n_components))
+    return D[idx], idx
+
+
+def _efa_init_c(D, n_components):
+    """ Initial C from evolving factor analysis (ordered samples) """
+    import warnings as _warnings
+    from pymcr.factor import efa
+
+    D = _check_init_data(D, n_components, 'efa', max_offset=1)
+    res = efa(D, int(n_components))
+    empty = _np.flatnonzero(~res['present'].any(axis=0))
+    if empty.size:
+        _warnings.warn('EFA found no window above the noise threshold for '
+                       'component(s) {}; their initial concentrations are 0. '
+                       'n_components may be too large.'.format(
+                           empty.tolist()), UserWarning, stacklevel=3)
+    return res['C']
+
+
 # create logger for mcr.py and set default level
 _logger = _logging.getLogger(__name__)
-_logger.setLevel(_logging.INFO)
 
 
 class McrAR:
@@ -24,11 +118,11 @@ class McrAR:
     ----------
     c_regr : str, class
         Instantiated regression class (or string, see Notes) for calculating
-        the C matrix
+        the C matrix. Default (None): a new OLS()
 
     st_regr : str, class
         Instantiated regression class (or string, see Notes) for calculating
-        the S^T matrix
+        the S^T matrix. Default (None): a new OLS()
 
     fit_kwargs : dict
         kwargs sent to fit and fit_transform methods
@@ -40,10 +134,12 @@ class McrAR:
         kwargs sent to st_regr.fit method
 
     c_constraints : list
-        List of constraints applied to calculation of C matrix
+        List of constraints applied to calculation of C matrix.
+        Default (None): [ConstraintNonneg()]; pass [] for no constraints
 
     st_constraints : list
-        List of constraints applied to calculation of S^T matrix
+        List of constraints applied to calculation of S^T matrix.
+        Default (None): [ConstraintNonneg()]; pass [] for no constraints
 
     max_iter : int
         Maximum number of iterations. One iteration calculates both C and S^T
@@ -51,6 +147,9 @@ class McrAR:
     err_fcn : function
         Function to calculate error/differences after each least squares
         calculation (ie twice per iteration). Outputs to err attribute.
+        Lower must be better. See pymcr.metrics (mse, r_factor, lof,
+        chi_square, reduced_chi_square); all give the same solution, but
+        tol_err_change is in units of the chosen metric.
 
     tol_increase : float
         Factor increase to allow in err attribute. Set to 0 for no increase
@@ -66,6 +165,21 @@ class McrAR:
     tol_n_above_min : int
         Number of half-iterations that can be performed without reaching a
         new error-minimum
+
+    mvr : float, optional
+        Minimum-volume regularization weight (default None: off). Each S^T
+        step then minimizes ||D - C S^T||^2 + lambda * log det(S^T S + delta I),
+        favouring the tightest (minimum-volume) of the equally good solutions
+        (Fu, Huang, Sidiropoulos & Ma, IEEE Signal Process. Mag. 36, 59
+        (2019)). mvr is relative: lambda = mvr * ||D - C0 S0^T||^2 /
+        volume(S0) for the initial estimate, so mvr ~ 0.01-0.5. Requires the
+        scale to be fixed by closure on C (ConstraintNorm in c_constraints),
+        otherwise S^T shrinks while C grows. With mvr, err records the
+        regularized objective, not err_fcn.
+
+    mvr_delta : float
+        delta in log det(S^T S + delta I), relative to the mean of
+        diag(S0^T S0) of the initial estimate. Default 0.1.
 
     Attributes
     ----------
@@ -137,18 +251,29 @@ class McrAR:
 
     """
 
-    def __init__(self, c_regr=OLS(), st_regr=OLS(), fit_kwargs={},
-                 c_fit_kwargs={}, st_fit_kwargs={}, c_constraints=[ConstraintNonneg()],
-                 st_constraints=[ConstraintNonneg()],
+    def __init__(self, c_regr=None, st_regr=None, fit_kwargs=None,
+                 c_fit_kwargs=None, st_fit_kwargs=None, c_constraints=None,
+                 st_constraints=None,
                  max_iter=50, err_fcn=mse,
                  tol_increase=0.0, tol_n_increase=10, tol_err_change=None,
-                 tol_n_above_min=10
+                 tol_n_above_min=10, mvr=None, mvr_delta=0.1
                  ):
         """
         Multivariate Curve Resolution - Alternating Regression
         """
 
-        self.fit_kwargs = fit_kwargs
+        # None -> a fresh default per instance (mutable defaults would be
+        # shared between all McrAR objects)
+        if c_regr is None:
+            c_regr = OLS()
+        if st_regr is None:
+            st_regr = OLS()
+        if c_constraints is None:
+            c_constraints = [ConstraintNonneg()]
+        if st_constraints is None:
+            st_constraints = [ConstraintNonneg()]
+
+        self.fit_kwargs = {} if fit_kwargs is None else fit_kwargs
 
         self.max_iter = max_iter
 
@@ -160,13 +285,25 @@ class McrAR:
         self.err_fcn = err_fcn
         self.err = None
 
-        self.c_constraints = c_constraints
-        self.st_constraints = st_constraints
+        if mvr is not None and (not _np.isfinite(mvr) or mvr < 0):
+            raise ValueError('mvr must be None or a finite number >= 0')
+        if not _np.isfinite(mvr_delta) or mvr_delta <= 0:
+            raise ValueError('mvr_delta must be a finite number > 0')
+        self.mvr = mvr
+        self.mvr_delta = mvr_delta
+        self.mvr_lambda_ = None
+        self.mvr_delta_ = None
+        self.init_idx_ = None
+        self._sigma = None
+        self._w_sep = None
+
+        self.c_constraints = list(c_constraints)
+        self.st_constraints = list(st_constraints)
 
         self.c_regressor = self._check_regr(c_regr)
         self.st_regressor = self._check_regr(st_regr)
-        self.c_fit_kwargs = c_fit_kwargs
-        self.st_fit_kwargs = st_fit_kwargs
+        self.c_fit_kwargs = {} if c_fit_kwargs is None else c_fit_kwargs
+        self.st_fit_kwargs = {} if st_fit_kwargs is None else st_fit_kwargs
 
         self.C_ = None
         self.ST_ = None
@@ -253,7 +390,8 @@ class McrAR:
             return ([val > x for x in self.err].count(True) == 0)
 
     def fit(self, D, C=None, ST=None, st_fix=None, c_fix=None, c_first=True,
-            verbose=False, post_iter_fcn=None, post_half_fcn=None):
+            verbose=False, post_iter_fcn=None, post_half_fcn=None,
+            init=None, n_components=None, simplisma_noise=5.0, sigma=None):
         """
         Perform MCR-AR. D = CS^T. Solve for C and S^T iteratively.
 
@@ -287,6 +425,42 @@ class McrAR:
         post_half_fcn : function
             Function to perform after half-iteration
 
+        init : None, 'simplisma', 'spa' or 'efa'
+            Opt-in automatic initial estimate, used instead of C/ST. Default
+            None (C or ST must be provided, as before). No plots or printing.
+
+            -   'simplisma': initial S^T = the n_components purest sample
+                spectra (rows of D) selected by SIMPLISMA
+            -   'spa': initial S^T = rows of D selected by the preconditioned
+                successive projection algorithm (pymcr.spa); more robust to
+                noisy or weak spectra
+            -   'efa': initial C from evolving factor analysis
+                (pymcr.factor.efa); samples must be in experimental order
+
+            The selected rows are stored in init_idx_ (None for 'efa'). Must
+            not be combined with C or ST (from fit or fit_kwargs): doing so
+            raises TypeError.
+
+        n_components : int
+            Number of components for init. Required with init; it is never
+            estimated (see pymcr.factor.rank_statistics). Must satisfy
+            1 <= n_components <= min(n_samples, n_features) (minus 1 for
+            'efa').
+
+        simplisma_noise : float
+            SIMPLISMA allowed-noise offset for init='simplisma', in percent of
+            the maximum mean spectrum value. Default 5.0. Larger values
+            reduce the preference for low-intensity (noisy) variables.
+
+        sigma : float or ndarray, optional
+            Noise standard deviation of D for weighted ALS (MCR-WALS;
+            Wentzell et al., J. Chemometrics 20, 1 (2006)): each regression
+            minimizes sum(((D - C S^T) / sigma)**2). A scalar, or an array
+            broadcastable to D, e.g. (n_samples, 1) per spectrum or
+            (1, n_features) per energy point. Requires pymcr OLS or NNLS
+            regressors. err_fcn is then evaluated on D / sigma (e.g. mse
+            becomes chi-square per element). Default None: unweighted.
+
         Notes
         -----
 
@@ -296,6 +470,14 @@ class McrAR:
                 fit_transform will raise an error.
             -   When in doubt, clear fit_kwargs via self.fit_kwargs = {}
             -   Does not affect verbose or c_first parameters
+            -   init, n_components and simplisma_noise are only read from fit
+                arguments, not fit_kwargs
+
+        -   The c_constraints / st_constraints are also applied to the
+            initial C / S^T estimate (a copy; the caller's arrays are not
+            modified), so every recorded solution, including C_opt_ and
+            ST_opt_, obeys them. Components listed in c_fix / st_fix keep
+            their given values.
 
         -   pyMCR (>= 0.3.1) uses the native Python logging module
             rather than print statements; thus, to see the messages, one will
@@ -304,11 +486,13 @@ class McrAR:
 
         """
         D = _np.asanyarray(D)
+        if init is None:
+            self.init_idx_ = None
 
-        if verbose:
-            _logger.setLevel(_logging.DEBUG)
-        else:
-            _logger.setLevel(_logging.INFO)
+        # Per-iteration messages only when verbose (logger level untouched)
+        def log_iter(*args):
+            if verbose:
+                _logger.info(*args)
 
         if self.fit_kwargs:
             temp = self.fit_kwargs.get('C')
@@ -332,8 +516,30 @@ class McrAR:
                 post_iter_fcn = temp
 
             temp = self.fit_kwargs.get('post_half_fcn')
-            if (temp is not None) & (post_iter_fcn is None):
+            if (temp is not None) & (post_half_fcn is None):
                 post_half_fcn = temp
+
+        if init is not None:
+            if init not in _INIT_METHODS:
+                raise ValueError('init must be None or one of {}; got '
+                                 '{!r}'.format(_INIT_METHODS, init))
+            if (C is not None) or (ST is not None):
+                raise TypeError('init={!r} cannot be combined with a C or ST '
+                                'estimate (including from fit_kwargs); '
+                                'provide one or the other'.format(init))
+            if n_components is None:
+                raise TypeError('n_components must be provided when '
+                                'init={!r}'.format(init))
+            if init == 'simplisma':
+                ST, self.init_idx_ = _simplisma_init_st(
+                    D, n_components, noise=simplisma_noise, return_idx=True)
+            elif init == 'spa':
+                ST, self.init_idx_ = _spa_init_st(D, n_components)
+            else:
+                C = _efa_init_c(D, n_components)
+                self.init_idx_ = None
+        elif n_components is not None:
+            raise TypeError('n_components is only used with init')
 
         # Ensure only C or ST provided
         if (C is None) & (ST is None):
@@ -344,8 +550,39 @@ class McrAR:
             raise TypeError(
                 err_str1 + 'unless c_fix and st_fix are both provided')
         else:
-            self.C_ = _np.asanyarray(C) if C is not None else C
-            self.ST_ = _np.asanyarray(ST) if ST is not None else ST
+            # Initial estimates must obey the constraints too: the first
+            # half-iteration pairs the new matrix with the initial one and
+            # can be recorded as the optimum. Copy first, since constraints
+            # may work in place, so the caller's arrays are not modified.
+            # Fixed components (c_fix / st_fix) keep their given values, as
+            # in the iterations.
+            self.C_ = None
+            self.ST_ = None
+            if C is not None:
+                C0 = _np.array(C, dtype=float, subok=True)
+                self.C_ = C0.copy()
+                for constr in self.c_constraints:
+                    self.C_ = constr.transform(self.C_)
+                if c_fix:
+                    self.C_[:, c_fix] = C0[:, c_fix]
+            if ST is not None:
+                ST0 = _np.array(ST, dtype=float, subok=True)
+                self.ST_ = ST0.copy()
+                for constr in self.st_constraints:
+                    self.ST_ = constr.transform(self.ST_)
+                if st_fix:
+                    self.ST_[st_fix] = ST0[st_fix]
+
+        W = self._setup_sigma(D, sigma)
+        self._setup_mvr(D, W)
+        if W is None:
+            c_kwargs = self.c_fit_kwargs
+        elif self._w_sep is not None:
+            # separable: (per-feature, per-sample) weights for D^T
+            c_kwargs = dict(self.c_fit_kwargs,
+                            weights=(self._w_sep[1], self._w_sep[0]))
+        else:
+            c_kwargs = dict(self.c_fit_kwargs, weights=W.T)
 
         self.n_increase = 0
         self.n_above_min = 0
@@ -370,7 +607,7 @@ class McrAR:
                     self._saved_st.append(self.ST_)
 
                 # * Target is the feature of the regression
-                self.c_regressor.fit(self.ST_.T, D.T, **self.c_fit_kwargs)
+                self.c_regressor.fit(self.ST_.T, D.T, **c_kwargs)
                 C_temp = self.c_regressor.coef_
 
                 # Apply fixed C's
@@ -387,7 +624,7 @@ class McrAR:
 
                 D_calc = _np.dot(C_temp, self.ST_)
 
-                err_temp = self.err_fcn(C_temp, self.ST_, D, D_calc)
+                err_temp = self._criterion(C_temp, self.ST_, D, D_calc)
 
                 if self._ismin_err(err_temp):
                     self.C_opt_ = 1 * C_temp
@@ -418,7 +655,7 @@ class McrAR:
                     self.C_ = 1 * C_temp
                 else:
                     err_str1 = 'Error increased above fractional' \
-                               'ctol_increase (C iter). Exiting'
+                               ' tol_increase (C iter). Exiting'
                     _logger.info(err_str1)
                     self.exit_tol_increase = True
                     break
@@ -440,7 +677,7 @@ class McrAR:
                         self.exit_tol_n_increase = True
                         break
 
-                _logger.debug('Iter: {} (C)\t{}: '
+                log_iter('Iter: {} (C)\t{}: '
                               '{:.4e}'.format(self.n_iter,
                                               self.err_fcn.__name__,
                                               err_temp))
@@ -456,8 +693,7 @@ class McrAR:
                     self._saved_c.append(self.C_)
 
                 # * Target is the feature of the regression
-                self.st_regressor.fit(self.C_, D, **self.st_fit_kwargs)
-                ST_temp = self.st_regressor.coef_.T
+                ST_temp = self._fit_st(D, W)
 
                 # Apply fixed ST's
                 if st_fix:
@@ -473,7 +709,7 @@ class McrAR:
 
                 D_calc = _np.dot(self.C_, ST_temp)
 
-                err_temp = self.err_fcn(self.C_, ST_temp, D, D_calc)
+                err_temp = self._criterion(self.C_, ST_temp, D, D_calc)
 
                 # Calculate error fcn and check for tolerance increase
                 if self._ismin_err(err_temp):
@@ -526,7 +762,7 @@ class McrAR:
                         self.exit_tol_n_increase = True
                         break
 
-                _logger.debug('Iter: {} (ST)\t{}: '
+                log_iter('Iter: {} (ST)\t{}: '
                               '{:.4e}'.format(self.n_iter,
                                               self.err_fcn.__name__, err_temp))
 
@@ -553,6 +789,115 @@ class McrAR:
                                  '({:.4e}). Exiting.'.format(err_differ))
                     self.exit_tol_err_change = True
                     break
+
+    def _setup_sigma(self, D, sigma):
+        """ Validate sigma; return weights 1/sigma**2 (shape of D) or None """
+        self._w_sep = None
+        if sigma is None:
+            self._sigma = None
+            return None
+        try:
+            sig = _np.broadcast_to(_np.asarray(sigma, dtype=float), D.shape)
+        except ValueError:
+            raise ValueError('sigma with shape {} cannot be broadcast to D '
+                             'with shape {}'.format(_np.shape(sigma), D.shape))
+        if not _np.all(_np.isfinite(sig)) or _np.any(sig <= 0):
+            raise ValueError('sigma must be finite and > 0')
+        for regr in (self.c_regressor, self.st_regressor):
+            if not isinstance(regr, (OLS, NNLS)):
+                raise TypeError('sigma (weighted ALS) requires pymcr OLS or '
+                                'NNLS regressors; got {}'.format(
+                                    type(regr).__name__))
+        self._sigma = sig
+        inv = 1.0 / sig
+        self._D_over_sigma = D * inv
+        self._inv_sigma = inv
+        W = inv**2
+        # Separable sigma_ij = a_i b_j (e.g. per-energy and/or per-spectrum
+        # noise): detected once; the regressors then get (w_rows, w_cols)
+        # and use one shared factorization per half-iteration
+        a, b = sig[:, 0], sig[0, :] / sig[0, 0]
+        if _np.allclose(sig, a[:, None] * b[None, :], rtol=1e-10, atol=0):
+            self._w_sep = (1.0 / a**2, 1.0 / b**2)
+        else:
+            self._w_sep = None
+        return W
+
+    @staticmethod
+    def _volume(ST, delta):
+        """ log det(S^T S + delta I) - k log(delta) >= 0 """
+        k = ST.shape[0]
+        _, logdet = _np.linalg.slogdet(ST @ ST.T + delta * _np.eye(k))
+        return logdet - k * _np.log(delta)
+
+    def _setup_mvr(self, D, W):
+        """ Fix lambda and delta for minimum-volume regularization """
+        import warnings as _warnings
+
+        self.mvr_lambda_ = None
+        self.mvr_delta_ = None
+        self._mvr_st_ref = None
+        if not self.mvr:
+            return
+        if not any(isinstance(c, ConstraintNorm) for c in self.c_constraints):
+            _warnings.warn('mvr without closure on C (ConstraintNorm in '
+                           'c_constraints): the scale is not fixed, so S^T '
+                           'can shrink while C grows', UserWarning,
+                           stacklevel=3)
+        # Preliminary partner estimate when only C or only S^T was given
+        C, ST = self.C_, self.ST_
+        if ST is None:
+            ST = _np.linalg.lstsq(C, D, rcond=None)[0]
+            self._mvr_st_ref = ST
+        if C is None:
+            C = _np.linalg.lstsq(ST.T, D.T, rcond=None)[0].T
+        ST = _np.asarray(ST, dtype=float)
+        delta = self.mvr_delta * _np.mean(_np.einsum('ij,ij->i', ST, ST))
+        self.mvr_delta_ = delta if delta > 0 else 1.0
+        R = D - C @ ST
+        sse = (R**2).sum() if W is None else (W * R**2).sum()
+        vol = self._volume(ST, self.mvr_delta_)
+        self.mvr_lambda_ = self.mvr * sse / vol if vol > 0 else 0.0
+
+    def _fit_st(self, D, W):
+        """ S^T regression step, with weights and/or volume regularization """
+        if self.mvr_lambda_:
+            ref = self.ST_ if self.ST_ is not None else self._mvr_st_ref
+            k = ref.shape[0]
+            # Majorize log det at ref: lambda * tr(Y^-1 S^T S), Y = ref ref^T
+            # + delta I, i.e. k extra least-squares rows sqrt(lambda) L^T S^T
+            # with L L^T = Y^-1
+            Y = ref @ ref.T + self.mvr_delta_ * _np.eye(k)
+            L = _np.linalg.cholesky(_np.linalg.inv(Y))
+            A = _np.vstack([self.C_, _np.sqrt(self.mvr_lambda_) * L.T])
+            B = _np.vstack([D, _np.zeros((k, D.shape[1]))])
+            kwargs = dict(self.st_fit_kwargs)
+            if W is not None:
+                kwargs['weights'] = _np.vstack([W, _np.ones((k, D.shape[1]))])
+            self.st_regressor.fit(A, B, **kwargs)
+        else:
+            if W is None:
+                kwargs = self.st_fit_kwargs
+            elif self._w_sep is not None:
+                kwargs = dict(self.st_fit_kwargs, weights=self._w_sep)
+            else:
+                kwargs = dict(self.st_fit_kwargs, weights=W)
+            self.st_regressor.fit(self.C_, D, **kwargs)
+        return self.st_regressor.coef_.T
+
+    def _criterion(self, C, ST, D, D_calc):
+        """ err value: err_fcn (on D / sigma if weighted), or the MVR
+        objective (weighted SSE + lambda * volume) when mvr is active """
+        if self.mvr_lambda_:
+            R = D - D_calc
+            if self._sigma is not None:
+                R *= self._inv_sigma
+            sse = _np.einsum('ij,ij->', R, R)
+            return sse + self.mvr_lambda_ * self._volume(ST, self.mvr_delta_)
+        if self._sigma is not None:
+            return self.err_fcn(C, ST, self._D_over_sigma,
+                                D_calc * self._inv_sigma)
+        return self.err_fcn(C, ST, D, D_calc)
 
     def fit_transform(self, D, **kwargs):
         """

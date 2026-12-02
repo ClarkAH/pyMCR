@@ -46,7 +46,9 @@ def test_sklearn_mcr_ideal_default(dataset):
 
     mcrar = McrAR(fit_kwargs={'C':C_known})
     mcrar.fit(D_known)
-    assert_equal(2, mcrar.n_iter_opt)
+    # Every iteration reconstructs D exactly (err ~1e-31); which one is
+    # 'optimal' depends only on round-off, so accept either.
+    assert mcrar.n_iter_opt in (1, 2)
     assert ((mcrar.D_ - D_known)**2).mean() < 1e-10
     assert ((mcrar.D_opt_ - D_known)**2).mean() < 1e-10
 

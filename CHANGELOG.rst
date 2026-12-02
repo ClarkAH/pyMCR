@@ -8,6 +8,179 @@ This document records all notable changes to
 This project adheres to `PEP 440 -- Version Identification 
 and Dependency Specification <https://www.python.org/dev/peps/pep-0440/>`_.
 
+Unreleased
+----------
+
+**Possibly result-changing for existing code**
+
+-   Initial C / S^T estimates (caller-provided or automatic) are now passed
+    through the constraints before the first iteration (on a copy; ``c_fix`` /
+    ``st_fix`` components keep their values). Previously the first
+    half-iteration, which can be recorded as ``C_opt_`` / ``ST_opt_``, could
+    violate the constraints. Results can change for callers whose initial
+    estimates violated their constraints
+-   ``NNLS.residual_`` is the residual 2-norm (as returned by
+    scipy.optimize.nnls), also with weights
+-   ``fit`` no longer changes the ``pymcr`` logger level; ``verbose`` only
+    controls whether iteration messages are emitted
+
+**Initialization and number of components**
+
+-   ``McrAR.fit(D, init=..., n_components=...)``: automatic initial estimates
+    with ``init='simplisma'`` (with ``simplisma_noise``, default 5.0),
+    ``'spa'`` or ``'efa'``; ``init_idx_`` records the selected spectra.
+    Opt-in; existing calls are unchanged
+-   ``pymcr.spa``: preconditioned successive projection algorithm
+-   ``pymcr.factor``: ``rank_statistics`` (Malinowski RE, IND, F-test),
+    ``target_transform`` (target testing with SPOIL), ``efa`` (evolving
+    factor analysis)
+
+**Constraints and models**
+
+-   ``ConstraintEqual``: known values (NaN = free), for C or S^T
+-   ``ConstraintUnimodal``: exact least-squares unimodal regression, O(n)
+    per profile, optionally for selected components
+-   Kinetic hard-soft MCR: see the next section
+-   Minimum-volume regularization: ``McrAR(mvr=..., mvr_delta=...)``
+-   ``pymcr.ambiguity.mcr_bands``: MCR-BANDS feasible ranges under
+    non-negativity and closure
+
+**Kinetic modelling (hard-soft MCR)**
+
+-   ``ConstraintKinetic(model, params)``: the concentrations follow a
+    kinetic model ``params -> C`` at every iteration (hard-soft MCR); any
+    callable works, e.g. a hand-written rate law. Options: ``components``
+    (model only some columns of C), ``bounds`` (default: the model's
+    ``bounds``, otherwise (0, inf)), ``scale`` (free amplitude per profile)
+-   Parameter uncertainties: ``params_std_``, ``params_cov_`` and
+    ``params_corr_`` (linearized; indicative, useful to find correlated or
+    undetermined parameters)
+-   Robust and fast parameter fit: finite-difference step suited to models
+    solved numerically (``diff_step=1e-5``; scipy's default step is
+    dominated by ODE-solver noise), parameter scaling
+    (``lsq_kwargs={'x_scale': 'jac'}``), and a Jacobian reused across MCR
+    iterations while the parameters barely change (``jac_reuse_tol``,
+    ``jac_max_age``), with a single Gauss-Newton step once converged:
+    2.5-3.5x fewer model evaluations per hard-soft fit.
+    ``n_model_calls_`` / ``n_quick_steps_`` count them
+-   Models in ``pymcr.kinetics``:
+
+    -   ``FirstOrderKinetics``: first-order networks at constant
+        temperature (matrix exponential)
+    -   ``MassActionKinetics``: any reaction network written as equations
+        (``'I + Z -> 2 Z'``), mass-action or user-given (fractional)
+        orders, catalysts, solved numerically
+    -   ``FinkeWatzky``: nucleation and autocatalytic growth, two-step
+        (analytical solution) or four-step with agglomeration
+    -   ``SolidStateKinetics``: Avrami-Erofeev (JMAK, optional induction
+        time), Prout-Tompkins, reaction order, contracting area/volume
+        (R2, R3), diffusion (D1-D4), Sestak-Berggren
+    -   ``Gualtieri``: crystallisation with separate nucleation and growth
+
+-   Options shared by the parameterized models: Arrhenius temperature
+    dependence relative to a reference temperature (``log10_k``, ``Ea``);
+    several experiments fitted together (``runs``) with shared or per-run
+    parameters (``per_run``); ``fixed`` parameters; species summed into one
+    output column (``combine``, optionally weighted, e.g. nuclei and
+    crystals with the same spectrum); ``param_names``, ``bounds``,
+    ``pack`` (parameter vector from names) and ``as_dict``
+-   Temperature programs of any shape (ramps, curves, ramp and hold): the
+    temperature is interpolated between the spectra with a smooth,
+    shape-preserving cubic (``temperature_interp='pchip'``, default, or
+    ``'linear'``) and the Arrhenius law is evaluated exactly at every
+    solver step. ``smooth_temperature`` removes readout noise from measured
+    temperature logs (per run; ``breaks`` keep the corners of the program
+    sharp; ``timescale``, default 1 % of the run), which otherwise slows
+    the solver ~10x without changing the result
+
+**Weighted MCR (measurement uncertainties)**
+
+-   ``McrAR.fit(..., sigma=...)``: weighted ALS with a scalar, per-spectrum,
+    per-energy or per-element uncertainty; ``OLS`` / ``NNLS`` accept
+    ``weights``
+-   ``NNLS.fit`` / ``OLS.fit`` accept separable weights as a tuple
+    ``(w_rows, w_cols)`` (W_ij = w_rows[i] * w_cols[j], never formed).
+    ``McrAR.fit`` detects a separable ``sigma`` once and uses this path, and
+    divides D by sigma once instead of every iteration
+-   ``pymcr.noise``: ``separable_sigma`` (best per-spectrum x per-energy
+    approximation of a measured sigma, with a misfit report) and
+    ``floor_sigma``
+
+**Fit-quality metrics** (``pymcr.metrics``)
+
+-   ``r_factor`` (Athena/Larch LCF definition), documented and tested
+    ``lof``, ``variance_explained``, ``chi_square`` and ``reduced_chi_square``
+    (optional noise ``sigma``), all with ``axis`` for whole-data,
+    per-spectrum or per-energy values, plus ``fit_report``. ``mse`` gained
+    ``axis``
+
+**Performance**
+
+-   ``NNLS`` solves all columns together: one shared QR of A, then exact
+    passive-set enumeration with KKT checks (k <= 8 components), falling
+    back to scipy on the QR-reduced problem. Same solutions as before
+    (verified against scipy to ~1e-12); a 300-iteration MCR of 30,000
+    spectra went from 730 s to 89 s
+-   Weighted ALS with a full per-element ``sigma`` no longer loops over
+    scipy.optimize.nnls: the per-column weighted normal equations
+    (Jacobi-equilibrated) are stacked and solved for all columns at once
+    with the same exact passive-set / KKT search (``NNLS`` and ``OLS``;
+    scipy fallback for singular columns or k > 8)
+-   Hard-soft (kinetic) MCR: see Kinetic modelling above
+-   ``simplisma.pure`` selection vectorized (same selections; ~30-50x
+    faster; memory no longer grows with n_samples**2)
+
+**SIMPLISMA / SVD module**
+
+-   ``simplisma.pure`` gained keyword-only ``plot`` and ``verbose`` options
+    (default ``True``); progress is logged on the ``pymcr.simplisma`` logger
+    instead of printed. Already-selected samples are never re-selected;
+    warns on near-zero/negative mean + noise offset and on numerically
+    dependent selections; validates ``nr``
+-   ``simplisma.pure(..., lcf_flag=True)`` uses pyMCR's ``NNLS`` +
+    ``ConstraintNorm`` (one non-negative regression, rows normalized to sum
+    to 1; no MCR iteration) instead of the absent ``pymcr.lcf`` module; LOF
+    (``metrics.lof``) is 100 * sqrt(sum(r**2) / sum(d**2)) per sample
+-   ``svd.svd`` uses a single exact SVD (scikit-learn no longer needed),
+    gained keyword-only ``plot`` and validates ``nSVD``
+-   ``svd.svd`` gained keyword-only ``spectra='rows' | 'columns'`` to state
+    the data layout (default ``'rows'``, unchanged behaviour); the
+    docstrings of ``svd.svd`` and ``simplisma.pure`` point out their
+    opposite default layouts
+
+**File input/output**
+
+-   ``pymcr.fileio``: ``load_columns`` reads text files with the energy (or
+    another x axis) in the first column and one spectrum per column, with
+    automatic header and separator detection, and returns ``x`` and ``D``
+    with one spectrum per row; ``save_columns`` writes spectra (``ST_opt_``,
+    ``D``) or profiles (``C_opt_``, ``layout='columns'``) in that layout
+
+**Fixes**
+
+-   NumPy 2 incompatibilities (``np.int``, ``np.in1d``, ``np.alltrue``)
+-   Default regressors/constraints/kwargs were shared between McrAR
+    instances (mutable default arguments)
+-   A ``post_half_fcn`` passed to ``fit`` was overridden by ``fit_kwargs``
+    (wrong variable checked)
+-   ``ConstraintNorm`` produced NaN for all-zero rows
+-   Log message typo
+
+**Documentation and examples**
+
+-   ``Examples/xas_tutorial/``: ten executed Jupyter notebooks, from basic
+    MCR-ALS to a complete workflow, covering all features above, written for
+    non-expert users. They use a simulated in-situ Cu K-edge QEXAFS dataset
+    (temperature-programmed reduction CuO -> Cu2O -> Cu in H2;
+    ``cu_tpr_simulation.py``) and, in notebook 09 (kinetic models), a
+    simulated Zn K-edge dataset of ZIF-8 crystallisation at four
+    temperatures (``zif8_simulation.py``). Both are also provided as
+    tab-separated text files in ``Examples/xas_tutorial/data/``. The
+    notebooks are generated from ``Examples/xas_tutorial/tools/``
+-   Usage guide: SIMPLISMA initialization, fit-quality metrics, an XAS
+    workflow section and the use of measured uncertainties; API reference
+    for the new modules and constraints
+
 0.5.1 (21-10-25)
 -----------------
 
