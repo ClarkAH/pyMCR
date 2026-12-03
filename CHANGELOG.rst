@@ -169,6 +169,10 @@ Unreleased
     (wrong variable checked)
 -   ``ConstraintNorm`` produced NaN for all-zero rows
 -   Log message typo
+-   GitHub Actions: tests run on Python 3.10-3.13 (3.9 is no longer
+    available on the runners) with current action versions (checkout v5,
+    setup-python v6, codecov v5); a failed coverage upload no longer fails
+    the build
 
 **Documentation and examples**
 

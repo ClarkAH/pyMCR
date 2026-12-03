@@ -633,6 +633,7 @@ class MassActionKinetics(KineticModel):
                 _np.bincount(inv, Tg) / _np.bincount(inv)
             xl = tu.tolist()
             last = len(xl) - 2
+            t_lo, t_hi = xl[0], xl[-1]
             inv_ref = 1.0 / self.t_ref
             _exp, _bisect = _math.exp, _bisect_right
             if self.temperature_interp == 'pchip' and tu.size >= 3:
@@ -640,6 +641,9 @@ class MassActionKinetics(KineticModel):
                 coef = PchipInterpolator(tu, Tu).c.T.tolist()   # per interval
 
                 def temp(tt):
+                    # constant outside the samples: the solver may step past
+                    # the last sample, where a cubic would diverge
+                    tt = t_lo if tt < t_lo else (t_hi if tt > t_hi else tt)
                     i = _bisect(xl, tt) - 1
                     i = 0 if i < 0 else (last if i > last else i)
                     a = coef[i]
@@ -649,6 +653,7 @@ class MassActionKinetics(KineticModel):
                 Tl = Tu.tolist()
 
                 def temp(tt):
+                    tt = t_lo if tt < t_lo else (t_hi if tt > t_hi else tt)
                     i = _bisect(xl, tt) - 1
                     i = 0 if i < 0 else (last if i > last else i)
                     return Tl[i] + (Tl[i + 1] - Tl[i]) * (tt - xl[i]) \

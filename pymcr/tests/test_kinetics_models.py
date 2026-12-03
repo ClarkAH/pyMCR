@@ -459,3 +459,17 @@ def test_smooth_temperature_noise_runs_and_breaks():
     assert_allclose(smooth_temperature([5.0], [300.0]), [300.0])
     with pytest.raises(ValueError):
         smooth_temperature(t, Tm[:-1])
+
+
+def test_temperature_held_constant_beyond_samples():
+    # the solver may step past the last sample; the temperature must not be
+    # extrapolated there (a cubic piece diverges)
+    t = np.arange(0, 4440, 5.0)
+    T = 303.15 + 400 * (1 - np.exp(-t / 1500))
+    for interp in ('pchip', 'linear'):
+        m = MassActionKinetics(t, RX2, temperature=T, t_ref=523.15,
+                               temperature_interp=interp)
+        rhs = m._rhs_factory(None, ([1e-2, 1e-2], [1e4, 1e4], t, T))
+        assert np.all(np.isfinite(rhs([0.5, 0.5], t[-1] + 1e4)))
+        assert_allclose(rhs([0.5, 0.5], t[-1] + 1e4), rhs([0.5, 0.5], t[-1]))
+        assert_allclose(rhs([0.5, 0.5], -50.0), rhs([0.5, 0.5], 0.0))
