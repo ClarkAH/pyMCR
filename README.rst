@@ -108,6 +108,9 @@ Available methods:
 
     -   SIMPLISMA, successive projection algorithm (SPA), evolving factor
         analysis (EFA)
+    -   Also usable on their own: purest variables with SIMPLISMA
+        (``pymcr.simplisma.simplisma.pure``), purest spectra with SPA
+        (``pymcr.spa.spa``)
 
 -   Factor analysis (``pymcr.factor``)
 
@@ -137,6 +140,9 @@ Available methods:
 -   Other options
 
     -   Fix known targets (C and/or ST, and let others vary)
+    -   Data conditioning: standardization (``pymcr.condition.standardize``)
+    -   Progress messages on request (``fit(..., verbose=True)``, see
+        Logging below)
     -   Read and write text files with the energy in the first column and one
         spectrum per column (``pymcr.fileio.load_columns``, ``save_columns``)
 
@@ -144,9 +150,9 @@ What it **does** do:
 
 -   Approximate the concentration and spectral matrices via minimization routines.
     This is the core the MCR-ALS methods.
--   Enable the application of constraints: sum-to-one (closure),
-    non-negativity, normalization, maximum limits, known values,
-    unimodality and kinetic models.
+-   Enable the application of constraints in a user-defined order:
+    sum-to-one (closure), non-negativity, normalization, maximum limits,
+    known values, unimodality and kinetic models.
 -   Help choose the number of components and the initial estimates, and
     assess the fit quality and the rotational ambiguity of the result.
 
@@ -191,52 +197,38 @@ Known Issues
 Installation
 ------------
 
+**Note**: the ``pyMCR`` releases on PyPI and conda-forge are the upstream
+NIST version (https://github.com/usnistgov/pyMCR). They do not include the
+XAS, kinetics and other tools described above; install this version from
+https://github.com/ClarkAH/pyMCR instead.
+
 Using pip (hard install)
 ~~~~~~~~~~~~~~~~~~~~~~~~
 
 .. code::
 
-    # Only Python 3.* installed
-    pip install pyMCR
-
-    # If you have both Python 2.* and 3.* you may need
-    pip3 install pyMCR
+    pip install git+https://github.com/ClarkAH/pyMCR
 
 Using pip (soft install [can update with git])
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 .. code::
-    
-    # Make new directory for pyMCR and enter it
-    # Clone from github
-    git clone https://github.com/usnistgov/pyMCR
 
-    # Only Python 3.* installed
+    # Clone from github and enter the new directory
+    git clone https://github.com/ClarkAH/pyMCR
+    cd pyMCR
+
     pip install -e .
-
-    # If you have both Python 2.* and 3.* you may need instead
-    pip3 install -e .
 
     # To update in the future
     git pull
 
-Using setuptools
+Upstream version
 ~~~~~~~~~~~~~~~~
 
-You will need to `download the repository <https://github.com/usnistgov/pyMCR>`_
-or clone the repository with git:
-
-.. code::
-    
-    # Make new directory for pyMCR and enter it
-    # Clone from github
-    git clone https://github.com/usnistgov/pyMCR
-
-Perform the install:
-
 .. code::
 
-    python setup.py install
+    pip install pyMCR
 
 Logging
 --------
@@ -419,3 +411,7 @@ Contributors
 
 -   Charles H Camp Jr
 -   Charles Le Losq (charles.lelosq@anu.edu.au)
+-   Robert Kern (rkern@enthought.com)
+-   Joshua Taillon (joshua.taillon@nist.gov)
+-   Adam H Clark (adam.clark@psi.ch): XAS tools, kinetic modelling and
+    tutorial notebooks
