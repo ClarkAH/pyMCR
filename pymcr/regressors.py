@@ -93,6 +93,28 @@ def _common_column_weights(W):
     return None
 
 
+def _verify_fallback(A, B, R, Cr, X, cols, kkt_tol=1e-7):
+    """
+    Check the KKT conditions of NNLS solutions X[:, cols] obtained with
+    scipy.optimize.nnls on the reduced problem min ||R x - c||, and re-solve
+    the columns that violate them on the full problem min ||A x - b||,
+    keeping the better solution. Some SciPy versions (e.g. 1.15) return
+    non-optimal solutions for ill-conditioned square R. Works in place.
+    """
+    x = X[:, cols]
+    c = Cr[:, cols]
+    g = R.T @ (R @ x - c)                     # gradient of 0.5 ||R x - c||^2
+    scale = _np.linalg.norm(R, 2) * _np.linalg.norm(c, axis=0)
+    scale[scale == 0] = 1.0
+    viol = _np.where(x > 0, _np.abs(g), _np.maximum(-g, 0)).max(axis=0)
+    for i in _np.flatnonzero(viol > kkt_tol * scale):
+        j = cols[i]
+        x_full = _nnls(A, B[:, j])[0]
+        if (_np.linalg.norm(A @ x_full - B[:, j])
+                < _np.linalg.norm(A @ X[:, j] - B[:, j])):
+            X[:, j] = x_full
+
+
 def _nnls_batched(A, B, tol=1e-9):
     """
     Exact NNLS for every column of B (shared A): min ||A x - b||, x >= 0.
@@ -107,7 +129,8 @@ def _nnls_batched(A, B, tol=1e-9):
         once, and each column takes the set satisfying both conditions.
     3.  Columns not resolved that way (degenerate or numerically borderline),
         rank-deficient A, or k > _MAX_BATCH_K are solved with
-        scipy.optimize.nnls on the reduced problem.
+        scipy.optimize.nnls on the reduced problem; their KKT conditions are
+        checked, and violators are re-solved on the full problem.
 
     Returns X (k, m) and the residual norms ||A x - b|| (m,).
     """
@@ -151,8 +174,11 @@ def _nnls_batched(A, B, tol=1e-9):
                               >= -tol * gscale[cols], axis=0)
             todo[cols[zero_ok]] = False
 
-    for j in _np.flatnonzero(todo):
+    fb = _np.flatnonzero(todo)
+    for j in fb:
         X[:, j] = _nnls(R, Cr[:, j])[0]
+    if fb.size:
+        _verify_fallback(A, B, R, Cr, X, fb)
 
     # Direct residual: the shortcut ||R x - c||^2 + ||b||^2 - ||c||^2 loses
     # ~sqrt(eps) * ||b|| to cancellation when the fit is very good. Work in

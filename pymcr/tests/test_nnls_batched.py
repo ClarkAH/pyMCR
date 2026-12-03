@@ -197,3 +197,30 @@ def test_ols_full_weights_batched_matches_lstsq():
         sw = np.sqrt(W[:, j])
         ref = np.linalg.lstsq(A * sw[:, None], B[:, j] * sw, rcond=None)[0]
         assert_allclose(r.X_[:, j], ref, rtol=1e-6, atol=1e-8)
+
+
+def test_fallback_non_optimal_scipy_result_is_corrected(monkeypatch):
+    """ Some SciPy versions return non-optimal NNLS solutions on the reduced
+    (square, ill-conditioned) problem; those columns must be detected by
+    their KKT conditions and re-solved on the full problem """
+    import pymcr.regressors as reg
+    k = _MAX_BATCH_K + 2                  # forces the scipy fallback
+    rng = np.random.default_rng(7)
+    A, B = _problem('xas', k, rng)
+    real_nnls = reg._nnls
+    bad = {3, 11}
+
+    def flaky_nnls(M, b, *args, **kwargs):
+        x, r = real_nnls(M, b, *args, **kwargs)
+        if M.shape[0] == k and flaky_nnls.col in bad:   # reduced problem
+            x = x.copy()
+            x[np.argmax(x)] *= 0.5                       # clearly not optimal
+        if M.shape[0] == k:
+            flaky_nnls.col += 1
+        return x, r
+    flaky_nnls.col = 0
+    monkeypatch.setattr(reg, '_nnls', flaky_nnls)
+    X, r = _nnls_batched(A, B)
+    ref = _reference(A, B)
+    assert_allclose(X, ref, rtol=1e-8, atol=1e-10 * max(np.abs(ref).max(), 1))
+    assert_allclose(r, np.linalg.norm(A @ ref - B, axis=0), rtol=1e-8)

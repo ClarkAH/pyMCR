@@ -168,6 +168,11 @@ Unreleased
 -   A ``post_half_fcn`` passed to ``fit`` was overridden by ``fit_kwargs``
     (wrong variable checked)
 -   ``ConstraintNorm`` produced NaN for all-zero rows
+-   ``NNLS`` with more than 8 components (or degenerate columns): the
+    scipy.optimize.nnls fallback on the QR-reduced problem can return a
+    non-optimal solution with some SciPy versions (seen with 1.15 for
+    ill-conditioned data). Its KKT conditions are now checked and violating
+    columns re-solved on the full problem
 -   Log message typo
 -   GitHub Actions: tests run on Python 3.10-3.13 (3.9 is no longer
     available on the runners) with current action versions (checkout v5,
