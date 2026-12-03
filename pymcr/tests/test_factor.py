@@ -128,7 +128,9 @@ def test_efa_matches_full_svd(kinetic_data):
     full = np.linalg.svd(D, compute_uv=False)[:4]
     assert_allclose(res['forward'][-1], full, rtol=1e-8)
     assert_allclose(res['backward'][0], full, rtol=1e-8)
-    assert res['threshold'] >= res['forward'][:, 3].max()
+    # threshold = 4th singular value of D, which forward[-1, 3] also equals
+    # (computed differently: equal up to rounding, depending on the BLAS)
+    assert res['threshold'] >= res['forward'][:, 3].max() * (1 - 1e-12)
 
 
 def test_efa_threshold_and_errors(kinetic_data):

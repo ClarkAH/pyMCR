@@ -1,6 +1,6 @@
 """ Tests for the opt-in SIMPLISMA initialization of McrAR.fit """
 import numpy as np
-from numpy.testing import assert_allclose, assert_array_equal
+from numpy.testing import assert_array_equal
 
 import pytest
 
@@ -12,13 +12,16 @@ from pymcr.constraints import ConstraintNonneg
 @pytest.fixture(scope="function")
 def dataset():
     """ Deterministic 3-component dataset; D is (n_samples, n_features) """
-    n_samples, n_features = 60, 150
+    n_samples, n_features = 61, 150
     x = np.linspace(0, 1, n_features)
     centers, widths = (0.25, 0.5, 0.75), (0.05, 0.06, 0.05)
     St_known = np.array([np.exp(-(x - c)**2 / (2 * w**2))
                          for c, w in zip(centers, widths)])
 
-    # Smooth concentration profiles; samples 0, 29 and 59 are (near-)pure
+    # Smooth concentration profiles; samples 0, 30 and 60 are the purest.
+    # An odd number of samples puts sample 30 exactly in the middle (pure):
+    # with an even number, the two middle samples would be exactly equally
+    # pure, and rounding (BLAS, CPU) would decide between them.
     t = np.linspace(0, 1, n_samples)
     C_known = np.vstack([np.clip(1 - 2 * t, 0, 1),
                          1 - np.abs(2 * t - 1),
@@ -72,13 +75,15 @@ def test_simplisma_init_st_is_purest_rows(dataset):
 
     ST = _simplisma_init_st(D_known, 3)
     assert ST.shape == (3, D_known.shape[1])
+    picked = []
     for row in ST:
-        assert np.any(np.all(np.isclose(D_known, row), axis=1))
+        match = np.flatnonzero(np.all(np.isclose(D_known, row, rtol=0,
+                                                 atol=1e-12), axis=1))
+        assert match.size >= 1
+        picked.append(int(match[0]))
 
-    # Purest samples are the pure-component end/middle points (any order)
-    expected = D_known[[0, 29, 59]]
-    order = np.argsort(np.argmax(ST, axis=1))
-    assert_allclose(ST[order], expected[np.argsort(np.argmax(expected, axis=1))])
+    # Purest samples: the pure-component end points and the middle
+    assert sorted(picked) == [0, 30, 60]
 
     # Noise parameter is passed through and changes nothing about shape
     assert _simplisma_init_st(D_known, 2, noise=0.5).shape == (2, D_known.shape[1])
@@ -93,7 +98,7 @@ def test_simplisma_init_fit_transform(dataset):
 
 
 @pytest.mark.parametrize('n_components, exc', [
-    (0, ValueError), (-1, ValueError), (61, ValueError),  # n_samples = 60
+    (0, ValueError), (-1, ValueError), (62, ValueError),  # n_samples = 61
     (2.0, TypeError), ('3', TypeError), (True, TypeError), (None, TypeError)])
 def test_simplisma_init_invalid_n_components(dataset, n_components, exc):
     _, D_known, _ = dataset
