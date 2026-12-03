@@ -47,8 +47,8 @@ This version adds tools aimed at time- and temperature-resolved spectroscopy,
 in particular in-situ X-ray absorption spectroscopy (XAS/QEXAFS) with tens of
 thousands of spectra: component-number estimation, automatic initialization,
 chemical constraints, kinetic (hard-soft) modelling of reactions and
-crystallisation, weighting by measured uncertainties, ambiguity analysis
-and XAS fit-quality metrics. See the
+crystallisation, weighting by measured uncertainties, outlier detection,
+ambiguity analysis and XAS fit-quality metrics. See the
 `XAS tutorial notebooks <./Examples/xas_tutorial>`_.
 
 Available methods:
@@ -99,6 +99,10 @@ Available methods:
         logs (``smooth_temperature``)
     -   Parameter uncertainties and correlations; a fast, robust parameter
         fit (reused Jacobians, scaled parameters)
+    -   Per-spectrum weights in the parameter fit
+        (``ConstraintKinetic(row_weights=...)``), set automatically by
+        ``fit(..., robust=...)`` so that outlier spectra do not bias the
+        rate constants
 
 -   Regularization
 
@@ -125,6 +129,35 @@ Available methods:
         per-element uncertainty
     -   Noise models: separable approximation of a measured uncertainty,
         uncertainty floor (``pymcr.noise``)
+
+-   Outliers (``pymcr.outliers``)
+
+    -   Detection of bad spectra and glitched energy points, before any
+        MCR without a model (``neighbour_outliers``) or from the residuals
+        of a fit (``residual_outliers``); conservative by default
+    -   Down-weighting instead of removal (``outlier_sigma``, for
+        ``fit(sigma=...)``); nothing changes when nothing is flagged
+    -   Three ways of down-weighting: ``'huber'`` (weight / excess,
+        default), ``'inflate'`` (weight / excess²), ``'hard'`` (practically
+        rejected); a spectrum keeps its place and its fractions
+    -   Safeguards: consecutive deviating spectra (a fast change, a
+        short-lived species), residuals shared with the neighbouring
+        spectra, and energy points whose residual changes smoothly in time
+        (a model misfit, e.g. a missing component) are reported as
+        suspect with a warning, never down-weighted; at most 5 % of the
+        data can be down-weighted
+    -   Outliers kept out of the automatic initial estimates
+        (``fit(..., init_exclude=...)``)
+    -   Phase 1, step by step: detect, inspect, ``outlier_sigma``, refit,
+        check
+    -   Phase 2, in one call: ``McrAR.fit(..., robust='huber')``: detection
+        before the fit, then alternating fits and residual checks until
+        the flags no longer change, every refit from the original start;
+        identical to an ordinary fit when nothing is flagged; also applied
+        to the parameter fit of kinetic models. Results in ``outliers_``,
+        ``robust_sigma_`` and ``robust_history_``
+    -   Fit quality without the flagged data
+        (``fit_report(..., outliers=...)``)
 
 -   Error metrics / fit quality (``pymcr.metrics``)
 
@@ -153,8 +186,9 @@ What it **does** do:
 -   Enable the application of constraints in a user-defined order:
     sum-to-one (closure), non-negativity, normalization, maximum limits,
     known values, unimodality and kinetic models.
--   Help choose the number of components and the initial estimates, and
-    assess the fit quality and the rotational ambiguity of the result.
+-   Help choose the number of components and the initial estimates, find
+    and down-weight outliers, and assess the fit quality and the rotational
+    ambiguity of the result.
 
 What it **does not** do:
 
@@ -300,6 +334,30 @@ with an automatic initial estimate, closure and measured uncertainties:
                         sigma=sigma_model)
     print(report['lof'], report['r_factor'], report['reduced_chi_square'])
 
+The same fit, protected against outlier spectra and monochromator glitches:
+they are found, down-weighted (not removed) and kept out of the initial
+estimate; with no outliers the result is identical to the fit above:
+
+.. code:: python
+
+    mcrar.fit(D, init='spa', n_components=3, sigma=sigma_model,
+              robust='huber', robust_kwargs={'runs': run_number})
+    print(mcrar.outliers_['spectra'], mcrar.outliers_['energies'])
+    report = fit_report(mcrar.C_opt_, mcrar.ST_opt_, D, sigma=sigma_model,
+                        outliers=mcrar.outliers_)
+
+or step by step, to inspect every stage:
+
+.. code:: python
+
+    from pymcr.outliers import neighbour_outliers, residual_outliers, outlier_sigma
+
+    res = neighbour_outliers(D, sigma=sigma_model)   # before any MCR
+    sig = outlier_sigma(res, sigma_model)            # only flagged items change
+    mcrar.fit(D, init='spa', n_components=3, sigma=sig,
+              init_exclude=res['spectra'])
+    check = residual_outliers(D, mcrar.D_opt_, sigma=sigma_model)
+
 A kinetic (hard-soft) fit, e.g. precursor -> intermediate, then nucleation
 and autocatalytic growth, for several isothermal runs stacked in ``D`` (time
 ``t`` restarting at every run, temperature in kelvin):
@@ -343,7 +401,10 @@ tab-separated text files:
     ``04`` measured uncertainties; ``05`` kinetic hard-soft MCR;
     ``06`` rotational ambiguity and minimum-volume MCR; ``07`` large
     datasets; ``08`` a complete workflow; ``09`` kinetic models
-    (nucleation and growth, several temperatures)
+    (nucleation and growth, several temperatures); ``10`` outliers (bad
+    spectra and glitches: their effect on MCR results and on the rate
+    constants of a kinetic fit, step-by-step and automatic
+    down-weighting, safeguards)
 
 From ``Examples/Demo.ipynb``:
 

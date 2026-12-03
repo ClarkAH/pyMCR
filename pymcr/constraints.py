@@ -927,6 +927,11 @@ class ConstraintKinetic(Constraint):
         ``{'x_scale': 'jac'}``, which scales the parameters by their
         sensitivity (rate constants and activation energies differ in size
         by orders of magnitude).
+    row_weights : array_like (n_samples,), optional
+        Weight of every sample (row of C) in the parameter fit, >= 0, e.g.
+        to down-weight outlier spectra. Default None: all equal. Set by
+        ``McrAR.fit(..., robust=...)`` for the duration of the fit
+        (multiplied with any weights given here).
     copy : bool
         Make copy of input data, A; otherwise, overwrite (if mutable)
 
@@ -962,9 +967,11 @@ class ConstraintKinetic(Constraint):
     """
     def __init__(self, model, params, components=None, bounds=None,
                  scale=False, jac_reuse_tol=1e-3, jac_max_age=5,
-                 diff_step=1e-5, lsq_kwargs=None, copy=False):
+                 diff_step=1e-5, lsq_kwargs=None, row_weights=None,
+                 copy=False):
         super().__init__(copy)
         self.model = model
+        self.row_weights = row_weights
         self.params_ = _np.asarray(params, dtype=float).ravel()
         self.components = components
         if bounds is None:
@@ -982,12 +989,26 @@ class ConstraintKinetic(Constraint):
         self.n_model_calls_ = 0
         self.n_quick_steps_ = 0
         self._jac = None              # [x where computed, J, age]
+        self._jac_wkey = None         # row weights the Jacobian belongs to
 
-    def _scaled(self, M, target):
+    def _row_weights(self, n):
+        """ Validated row weights (n,), or None """
+        if self.row_weights is None:
+            return None
+        w = _np.asarray(self.row_weights, dtype=float).ravel()
+        if w.size != n:
+            raise ValueError('row_weights must have one value per sample '
+                             '({}); got {}'.format(n, w.size))
+        if not _np.all(_np.isfinite(w)) or _np.any(w < 0):
+            raise ValueError('row_weights must be finite and >= 0')
+        return w
+
+    def _scaled(self, M, target, w=None):
         if not self.scale:
             return M, _np.ones(M.shape[1])
+        Mw = M if w is None else M * w[:, None]
         with _np.errstate(divide='ignore', invalid='ignore'):
-            a = (M * target).sum(axis=0) / (M * M).sum(axis=0)
+            a = (Mw * target).sum(axis=0) / (Mw * M).sum(axis=0)
         a = _np.where(_np.isfinite(a), a, 0.0)
         return M * a, a
 
@@ -1047,6 +1068,12 @@ class ConstraintKinetic(Constraint):
         cols = list(range(A.shape[1])) if self.components is None \
             else list(self.components)
         target = A[:, cols]
+        w = self._row_weights(target.shape[0])
+        sw = None if w is None else _np.sqrt(w)[:, None]
+        wkey = None if w is None else w.tobytes()
+        if wkey != self._jac_wkey:    # residuals changed: new Jacobian
+            self._jac = None
+            self._jac_wkey = wkey
 
         cache = {}                    # recent evaluations: x -> (model, residual)
 
@@ -1059,7 +1086,10 @@ class ConstraintKinetic(Constraint):
             if M.shape != target.shape:
                 raise ValueError('model returned shape {}, expected {}'.format(
                     M.shape, target.shape))
-            r = (self._scaled(M, target)[0] - target).ravel()
+            r = self._scaled(M, target, w)[0] - target
+            if sw is not None:
+                r = r * sw
+            r = r.ravel()
             if len(cache) >= 4:
                 cache.pop(next(iter(cache)))
             cache[key] = (M, r)
@@ -1103,7 +1133,7 @@ class ConstraintKinetic(Constraint):
                                  bounds=self.bounds, **self.lsq_kwargs)
         self.params_ = res.x
         self._uncertainty(res)
-        M, self.scales_ = self._scaled(evaluate(res.x)[0], target)
+        M, self.scales_ = self._scaled(evaluate(res.x)[0], target, w)
         A[:, cols] = M
         return A
 

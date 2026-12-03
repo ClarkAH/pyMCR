@@ -112,6 +112,55 @@ Unreleased
     approximation of a measured sigma, with a misfit report) and
     ``floor_sigma``
 
+**Outliers** (``pymcr.outliers``; opt-in, existing results unchanged)
+
+-   ``neighbour_outliers``: model-free detection of bad spectra and energy
+    points (glitches) before any MCR, by comparing every spectrum with the
+    interpolation of its neighbours in time (per run; extrapolated at run
+    edges); repeated with the flagged spectra left out of the references
+-   ``residual_outliers``: the same scores on the residuals of a fit
+-   Scores are ratios of the RMS residual to its local level (rolling
+    median over neighbouring spectra / energies), so slow changes of the
+    noise do not count; conservative defaults (``min_ratio=1.5``,
+    ``threshold=8`` robust standard deviations)
+-   Safeguards for real chemistry: more than ``max_block_spectra`` /
+    ``max_block_energies`` (3) consecutive deviating items, and energy
+    points whose residual changes smoothly in time (lag-1 autocorrelation >
+    0.3, e.g. a missing component), are reported as suspect with a warning,
+    never flagged
+-   ``outlier_sigma``: uncertainty for ``fit(sigma=...)`` that down-weights
+    only the flagged items (``'huber'``, default, ``'inflate'`` or
+    ``'hard'``); nothing is removed, a separable sigma stays separable, the
+    input is returned unchanged when nothing is flagged, and more than
+    ``max_fraction`` (5 %) flagged raises an error
+-   ``McrAR.fit(..., init_exclude=...)`` and ``spa(..., exclude=...)``:
+    spectra that ``init='spa'`` / ``'simplisma'`` must not choose as initial
+    estimates
+-   ``McrAR.fit(..., robust='huber' | 'inflate' | 'hard')``: all of the
+    above in one call. ``neighbour_outliers`` before the fit (outliers
+    down-weighted and excluded from ``init``), then alternating fits and
+    ``residual_outliers`` checks until the flags no longer change
+    (``robust_iter``, default 3). Every stage is a complete fit with fixed
+    weights from the same starting point (the given C / S^T, or ``init``
+    without the flagged spectra), not from the previous, distorted
+    solution; identical to an ordinary fit when nothing is flagged. With
+    the neighbour test on, it decides which spectra are outliers (residual
+    flags count only for spectra it could not score); the residual checks
+    add glitched energy points. Options in ``robust_kwargs``; results in
+    ``outliers_``, ``robust_sigma_`` and ``robust_history_``
+-   ``ConstraintKinetic(row_weights=...)``: per-sample weights in the
+    parameter fit; set automatically by ``fit(..., robust=...)`` so that
+    down-weighted spectra do not distort the rate constants
+-   ``residual_outliers`` flags a spectrum only if the part of its residual
+    not shared with its nearest unflagged spectra passes the thresholds
+    (a shared residual is a model misfit, e.g. of an unconverged fit)
+-   ``fit_report(..., outliers=...)``: overall metrics without the flagged
+    spectra and energy points (per-sample values for all spectra)
+-   Tutorial notebook ``10_outliers``: the effect of outliers on MCR results
+    and on the rate constants of a first-order hard-soft fit (contaminated
+    vs removed vs down-weighted), Phase 1 step by step, Phase 2 in one
+    call, the safeguards
+
 **Fit-quality metrics** (``pymcr.metrics``)
 
 -   ``r_factor`` (Athena/Larch LCF definition), documented and tested

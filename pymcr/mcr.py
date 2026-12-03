@@ -36,7 +36,23 @@ def _check_init_data(D, n_components, init, max_offset=0):
     return D
 
 
-def _simplisma_init_st(D, n_components, noise=5.0, return_idx=False):
+def _init_rows(D, n_components, init, exclude):
+    """ Validated D and the indices of its rows an initializer may select
+    from (all rows when exclude is None) """
+    if exclude is None:
+        D = _check_init_data(D, n_components, init)
+        return D, _np.arange(D.shape[0])
+    from pymcr.spa import _keep_indices
+    D = _np.asarray(D, dtype=float)
+    if D.ndim != 2:
+        _check_init_data(D, n_components, init)      # raises
+    keep = _keep_indices(D.shape[0], exclude)
+    _check_init_data(D[keep], n_components, init)
+    return D, keep
+
+
+def _simplisma_init_st(D, n_components, noise=5.0, return_idx=False,
+                       exclude=None):
     """
     Initial S^T estimate from SIMPLISMA, without plotting or printing.
 
@@ -56,6 +72,9 @@ def _simplisma_init_st(D, n_components, noise=5.0, return_idx=False):
     return_idx : bool
         Also return the selected sample indices
 
+    exclude : array-like of int or bool, optional
+        Rows of D never to select (e.g. outliers)
+
     Returns
     -------
     ST : ndarray
@@ -66,7 +85,7 @@ def _simplisma_init_st(D, n_components, noise=5.0, return_idx=False):
     """
     from pymcr.simplisma import _purest_variables
 
-    D = _check_init_data(D, n_components, 'simplisma')
+    D, keep = _init_rows(D, n_components, 'simplisma', exclude)
     if (isinstance(noise, (bool, _np.bool_)) or
             not isinstance(noise, (int, float, _np.integer, _np.floating)) or
             not _np.isfinite(noise) or noise < 0):
@@ -74,17 +93,24 @@ def _simplisma_init_st(D, n_components, noise=5.0, return_idx=False):
                          'got {!r}'.format(noise))
 
     # SIMPLISMA selects columns of (n_features, n_samples) data
-    idx = _purest_variables(D.T, int(n_components), float(noise))
+    if exclude is None:
+        idx = _purest_variables(D.T, int(n_components), float(noise))
+    else:
+        idx = [int(keep[i]) for i in
+               _purest_variables(D[keep].T, int(n_components), float(noise))]
     ST = D[idx]
     return (ST, idx) if return_idx else ST
 
 
-def _spa_init_st(D, n_components):
+def _spa_init_st(D, n_components, exclude=None):
     """ Initial S^T from SPA (preconditioned); returns (ST, idx) """
     from pymcr.spa import spa
 
-    D = _check_init_data(D, n_components, 'spa')
-    idx = spa(D, int(n_components))
+    D, keep = _init_rows(D, n_components, 'spa', exclude)
+    if exclude is None:
+        idx = spa(D, int(n_components))
+    else:
+        idx = [int(keep[i]) for i in spa(D[keep], int(n_components))]
     return D[idx], idx
 
 
@@ -297,6 +323,10 @@ class McrAR:
         self.init_idx_ = None
         self._sigma = None
         self._w_sep = None
+        self.outliers_ = None
+        self.robust_sigma_ = None
+        self.robust_history_ = None
+        self._in_robust = False
 
         self.c_constraints = list(c_constraints)
         self.st_constraints = list(st_constraints)
@@ -393,7 +423,9 @@ class McrAR:
     @_with_verbose_output('pymcr.mcr')
     def fit(self, D, C=None, ST=None, st_fix=None, c_fix=None, c_first=True,
             verbose=False, post_iter_fcn=None, post_half_fcn=None,
-            init=None, n_components=None, simplisma_noise=5.0, sigma=None):
+            init=None, n_components=None, simplisma_noise=5.0, sigma=None,
+            init_exclude=None, robust=None, robust_iter=3,
+            robust_kwargs=None):
         """
         Perform MCR-AR. D = CS^T. Solve for C and S^T iteratively.
 
@@ -462,6 +494,61 @@ class McrAR:
             (1, n_features) per energy point. Requires pymcr OLS or NNLS
             regressors. err_fcn is then evaluated on D / sigma (e.g. mse
             becomes chi-square per element). Default None: unweighted.
+            To down-weight outliers, see pymcr.outliers.outlier_sigma.
+
+        init_exclude : array-like of int or bool, optional
+            Rows of D that init='simplisma' or 'spa' must not select as
+            initial spectra, e.g. outliers
+            (pymcr.outliers.neighbour_outliers(D)['spectra']). Indices or a
+            boolean mask. Not available for init='efa'.
+
+        robust : None, 'huber', 'inflate' or 'hard'
+            Opt-in down-weighting of outlier spectra and energy points
+            (pymcr.outliers). Default None: an ordinary fit. Otherwise:
+
+            1.  pymcr.outliers.neighbour_outliers finds outliers before the
+                fit (needs spectra in time order; see robust_kwargs); they
+                are down-weighted and never chosen by init.
+            2.  Fit, then pymcr.outliers.residual_outliers on the residuals
+                (with the sigma given here), then refit with the updated
+                weights; repeated until the flagged spectra and energies no
+                longer change, at most robust_iter times. With the
+                neighbour test on, it decides which spectra are outliers
+                (it compares them with their neighbours directly; residual
+                flags count only for spectra it could not score), and the
+                residual check adds energy points (glitches). With
+                ``robust_kwargs={'neighbours': False}`` the residuals decide
+                both; then fit to convergence, since an unconverged fit
+                leaves its largest misfit at the most extreme spectra. Every refit starts
+                from the same point as the first fit (the given C / S^T, or
+                init without the flagged spectra; constraints with params_,
+                e.g. ConstraintKinetic, from their initial parameters): a
+                start from the previous, distorted solution would keep most
+                of the distortion, because of rotational ambiguity.
+
+            Weights come from pymcr.outliers.outlier_sigma with this method
+            and multiply sigma (default 1), so the pymcr OLS or NNLS
+            regressors are required once anything is flagged. Nothing
+            changes if nothing is flagged. Constraints with a
+            ``row_weights`` attribute (ConstraintKinetic) get the
+            per-spectrum weights for the duration of the fit. Suspect
+            blocks (pymcr.outliers) are never down-weighted; a warning lists
+            them. Every stage is a complete fit with fixed weights, so err,
+            C_opt_ etc. describe the last stage. Results: outliers_,
+            robust_sigma_, robust_history_.
+
+        robust_iter : int
+            Maximum number of refits after the first robust fit (default 3).
+
+        robust_kwargs : dict, optional
+            Options for the detection: 'neighbours' (bool, default True:
+            run neighbour_outliers before the first fit; set False when the
+            spectra are not in time order, and then also
+            'spectrum_window': None), 'runs', 'half_window',
+            'spectrum_window', 'energy_window', 'threshold', 'min_ratio',
+            'max_block_spectra', 'max_block_energies' (see
+            pymcr.outliers), and for outlier_sigma 'max_fraction' and
+            'hard_factor'.
 
         Notes
         -----
@@ -490,6 +577,21 @@ class McrAR:
 
         """
         D = _np.asanyarray(D)
+        if robust is not None:
+            return self._fit_robust(
+                D, dict(C=C, ST=ST, st_fix=st_fix, c_fix=c_fix,
+                        c_first=c_first, verbose=verbose,
+                        post_iter_fcn=post_iter_fcn,
+                        post_half_fcn=post_half_fcn, init=init,
+                        n_components=n_components,
+                        simplisma_noise=simplisma_noise),
+                sigma, init_exclude, robust, robust_iter, robust_kwargs)
+        if robust_kwargs is not None:
+            raise TypeError('robust_kwargs is only used with robust')
+        if not getattr(self, '_in_robust', False):
+            self.outliers_ = None
+            self.robust_sigma_ = None
+            self.robust_history_ = None
         if init is None:
             self.init_idx_ = None
 
@@ -536,14 +638,21 @@ class McrAR:
                                 'init={!r}'.format(init))
             if init == 'simplisma':
                 ST, self.init_idx_ = _simplisma_init_st(
-                    D, n_components, noise=simplisma_noise, return_idx=True)
+                    D, n_components, noise=simplisma_noise, return_idx=True,
+                    exclude=init_exclude)
             elif init == 'spa':
-                ST, self.init_idx_ = _spa_init_st(D, n_components)
+                ST, self.init_idx_ = _spa_init_st(D, n_components,
+                                                  exclude=init_exclude)
             else:
+                if init_exclude is not None:
+                    raise TypeError("init_exclude is not available for "
+                                    "init='efa'")
                 C = _efa_init_c(D, n_components)
                 self.init_idx_ = None
         elif n_components is not None:
             raise TypeError('n_components is only used with init')
+        elif init_exclude is not None:
+            raise TypeError('init_exclude is only used with init')
 
         # Ensure only C or ST provided
         if (C is None) & (ST is None):
@@ -793,6 +902,166 @@ class McrAR:
                                  '({:.4e}). Exiting.'.format(err_differ))
                     self.exit_tol_err_change = True
                     break
+
+    _ROBUST_METHODS = ('huber', 'inflate', 'hard')
+    _ROBUST_DETECT = ('runs', 'spectrum_window', 'energy_window', 'threshold',
+                      'min_ratio', 'max_block_spectra', 'max_block_energies')
+
+    def _fit_robust(self, D, args, sigma, init_exclude, robust, robust_iter,
+                    robust_kwargs):
+        """ fit(..., robust=...): see fit """
+        import warnings as _warnings
+        from pymcr import outliers as _out
+
+        if robust not in self._ROBUST_METHODS:
+            raise ValueError('robust must be None or one of {}; got '
+                             '{!r}'.format(self._ROBUST_METHODS, robust))
+        if (isinstance(robust_iter, (bool, _np.bool_)) or
+                not isinstance(robust_iter, (int, _np.integer)) or
+                robust_iter < 0):
+            raise ValueError('robust_iter must be an integer >= 0; got '
+                             '{!r}'.format(robust_iter))
+        kw = dict(robust_kwargs or {})
+        allowed = set(self._ROBUST_DETECT) | {'neighbours', 'half_window',
+                                              'max_fraction', 'hard_factor'}
+        unknown = sorted(set(kw) - allowed)
+        if unknown:
+            raise TypeError('unknown robust_kwargs {}; allowed: {}'.format(
+                unknown, sorted(allowed)))
+        use_neighbours = kw.pop('neighbours', True)
+        half_window = kw.pop('half_window', 1)
+        sig_kw = dict(method=robust,
+                      max_fraction=kw.pop('max_fraction', 0.05),
+                      hard_factor=kw.pop('hard_factor', 1e3))
+        detect_kw = kw                                  # only detection keys
+        D = _np.asarray(D, dtype=float)
+
+        init = args['init']
+        weighted = [c for c in self.c_constraints
+                    if hasattr(c, 'row_weights')]
+        user_w = [c.row_weights for c in weighted]
+        # constraints with fitted parameters (ConstraintKinetic) restart
+        # from their initial parameters in every stage, like C / S^T
+        stateful = [c for c in self.c_constraints + self.st_constraints
+                    if hasattr(c, 'params_')]
+        params0 = [_np.array(c.params_, dtype=float, copy=True)
+                   for c in stateful]
+
+        def stage_args(flagged_spectra):
+            # every stage starts from the same point as the first: the
+            # given C / S^T, or init without the flagged spectra (a start
+            # from the previous, distorted solution would keep most of the
+            # distortion, because of rotational ambiguity)
+            sa = dict(args)
+            sa['init_exclude'] = init_exclude
+            if init in ('spa', 'simplisma') and flagged_spectra.size:
+                excl = _np.zeros(D.shape[0], dtype=bool)
+                if init_exclude is not None:
+                    from pymcr.spa import _keep_indices
+                    excl[:] = True
+                    excl[_keep_indices(D.shape[0], init_exclude)] = False
+                excl[flagged_spectra] = True
+                sa['init_exclude'] = excl
+            return sa
+
+        def detect(fcn, *a, **k):
+            # warnings of intermediate stages are collected; the final
+            # result's suspects are reported once at the end
+            with _warnings.catch_warnings():
+                _warnings.simplefilter('ignore', UserWarning)
+                return fcn(*a, **k)
+
+        def run(result):
+            sig = _out.outlier_sigma(result, sigma, **sig_kw) \
+                if result is not None else sigma
+            flagged = _np.zeros(0, dtype=int) if result is None \
+                else result['spectra']
+            for c, p in zip(stateful, params0):
+                c.params_ = p.copy()
+            # per-spectrum weights for constraints that accept them; the
+            # user's own weights are kept (multiplied) and, if no spectrum
+            # is flagged, left untouched
+            f_s = None
+            if result is not None and result['spectra'].size:
+                f_s = _out._sigma_factors(result, robust,
+                                          sig_kw['hard_factor'])[0]
+            for c, uw in zip(weighted, user_w):
+                if f_s is None:
+                    c.row_weights = uw
+                elif uw is None:
+                    c.row_weights = 1.0 / f_s**2
+                else:
+                    c.row_weights = (_np.asarray(uw, dtype=float).ravel()
+                                     / f_s**2)
+            self.fit(D, sigma=sig, **stage_args(flagged))
+            return sig
+
+        history = []
+        self._in_robust = True
+        try:
+            first = None
+            if use_neighbours:
+                first = detect(_out.neighbour_outliers, D, sigma=sigma,
+                               half_window=half_window, **detect_kw)
+            result = first
+            sig_used = run(result)
+            history.append(self._robust_summary(
+                'neighbour' if use_neighbours else 'none', result))
+
+            for _ in range(robust_iter):
+                resid = detect(_out.residual_outliers, D, self.D_opt_,
+                               sigma=sigma, **detect_kw)
+                if first is not None:
+                    # the neighbour test compares every spectrum with its
+                    # neighbours directly; a spectrum it found normal but
+                    # the residuals did not is far more likely a model
+                    # misfit (e.g. the most extreme spectrum of a fit that
+                    # has not fully converged) than an outlier. Residual
+                    # flags count only for spectra it could not score.
+                    unscored = _np.isnan(first['spectrum_ratio'])
+                    resid = dict(resid, spectra=resid['spectra'][
+                        unscored[resid['spectra']]])
+                new = _out._combine(first, resid)
+                history.append(self._robust_summary('residual', new))
+                if result is not None and (
+                        _np.array_equal(new['spectra'], result['spectra']) and
+                        _np.array_equal(new['energies'], result['energies'])):
+                    result = new
+                    break
+                if (result is None and new['spectra'].size == 0 and
+                        new['energies'].size == 0):
+                    result = new
+                    break
+                result = new
+                sig_used = run(result)          # refit with the new weights
+        finally:
+            self._in_robust = False
+            for c, uw in zip(weighted, user_w):
+                c.row_weights = uw
+
+        if result is not None:     # None: neighbours=False and robust_iter=0
+            # stack: _warn_suspects, _fit_robust, fit, verbose wrapper, caller
+            _out._warn_suspects(result,
+                                detect_kw.get('max_block_spectra', 3),
+                                detect_kw.get('max_block_energies', 3),
+                                stacklevel=5)
+        self.outliers_ = result
+        self.robust_sigma_ = sig_used
+        self.robust_history_ = history
+        _logger.info('Robust fit: {} stage(s); {} spectra and {} energy '
+                     'points down-weighted'.format(
+                         len(history),
+                         0 if result is None else result['spectra'].size,
+                         0 if result is None else result['energies'].size))
+        return None
+
+    @staticmethod
+    def _robust_summary(kind, result):
+        if result is None:
+            return dict(detector=kind, spectra=_np.zeros(0, dtype=int),
+                        energies=_np.zeros(0, dtype=int))
+        return dict(detector=kind, spectra=result['spectra'].copy(),
+                    energies=result['energies'].copy())
 
     def _setup_sigma(self, D, sigma):
         """ Validate sigma; return weights 1/sigma**2 (shape of D) or None """

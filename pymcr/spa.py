@@ -18,7 +18,26 @@ import numpy as _np
 __all__ = ['spa']
 
 
-def spa(D, n_components, normalize=False, precondition=True):
+def _keep_indices(n, exclude):
+    """ Row indices not in exclude (indices or a boolean mask of length n) """
+    keep = _np.ones(n, dtype=bool)
+    if exclude is not None:
+        ex = _np.asarray(exclude)
+        if ex.dtype == bool:
+            if ex.shape != (n,):
+                raise ValueError('a boolean exclude must have one entry per '
+                                 'sample ({}); got shape {}'.format(n, ex.shape))
+            keep = ~ex
+        elif ex.size:
+            if (not _np.issubdtype(ex.dtype, _np.integer) or ex.min() < -n or
+                    ex.max() >= n):
+                raise ValueError('exclude must hold sample indices in '
+                                 '[0, {}) or be a boolean mask'.format(n))
+            keep[ex.ravel()] = False
+    return _np.flatnonzero(keep)
+
+
+def spa(D, n_components, normalize=False, precondition=True, exclude=None):
     """
     Indices of the n_components purest samples (rows) of D.
 
@@ -40,6 +59,10 @@ def spa(D, n_components, normalize=False, precondition=True):
         prewhiten before selecting (Gillis and Ma 2015). Default True: in
         tests it was the only variant robust to noise, weak spectra and a
         spurious baseline-subtracted sample (<= 1.6% error in all cases).
+    exclude : array-like of int or bool, optional
+        Samples never to select, e.g. outliers
+        (``pymcr.outliers.neighbour_outliers(D)['spectra']``). They are
+        left out of the selection entirely (also of the preconditioning).
 
     Returns
     -------
@@ -51,6 +74,11 @@ def spa(D, n_components, normalize=False, precondition=True):
     if D.ndim != 2:
         raise ValueError('D must be a 2D array (n_samples, n_features); got '
                          'shape {}'.format(D.shape))
+    if exclude is not None:
+        keep = _keep_indices(D.shape[0], exclude)
+        idx = spa(D[keep], n_components, normalize=normalize,
+                  precondition=precondition)
+        return [int(keep[i]) for i in idx]
     k_max = min(D.shape)
     if (isinstance(n_components, (bool, _np.bool_)) or
             not isinstance(n_components, (int, _np.integer)) or

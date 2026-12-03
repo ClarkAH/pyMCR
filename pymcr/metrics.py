@@ -152,7 +152,7 @@ def reduced_chi_square(C, ST, D_actual, D_calculated, sigma=1.0, axis=None):
     return chi2 / nu
 
 
-def fit_report(C, ST, D_actual, D_calculated=None, sigma=1.0):
+def fit_report(C, ST, D_actual, D_calculated=None, sigma=1.0, outliers=None):
     """
     All fit-quality metrics for a fitted model, overall and per sample.
 
@@ -168,6 +168,12 @@ def fit_report(C, ST, D_actual, D_calculated=None, sigma=1.0):
         Model; defaults to C @ ST
     sigma : float or ndarray
         Noise standard deviation for chi-square (see chi_square)
+    outliers : dict, optional
+        A detection result from pymcr.outliers (or ``McrAR.outliers_``).
+        The flagged spectra and energy points are left out of the overall
+        metrics (and of the degrees of freedom); the per-sample values are
+        computed over the remaining energy points, for every sample
+        including the flagged ones. Default None: all data.
 
     Returns
     -------
@@ -175,22 +181,55 @@ def fit_report(C, ST, D_actual, D_calculated=None, sigma=1.0):
         Scalars 'mse', 'r_factor', 'lof', 'variance_explained', 'chi_square',
         'reduced_chi_square', and per-sample arrays (shape (n_samples,))
         'r_factor_per_sample', 'lof_per_sample', 'chi_square_per_sample',
-        'reduced_chi_square_per_sample'.
+        'reduced_chi_square_per_sample'. With outliers, also
+        'excluded_samples' and 'excluded_features' (indices).
     """
     if D_calculated is None:
         D_calculated = np.asanyarray(C) @ np.asanyarray(ST)
-    args = (C, ST, D_actual, D_calculated)
+    D_actual = np.asanyarray(D_actual)
+    D_calculated = np.asanyarray(D_calculated)
+    rows = cols = None
+    if outliers is not None:
+        n, m = np.shape(D_actual)
+        try:
+            ex_s = np.asarray(outliers['spectra'], dtype=int)
+            ex_e = np.asarray(outliers['energies'], dtype=int)
+        except (KeyError, TypeError, IndexError):
+            raise TypeError('outliers must be a result of pymcr.outliers '
+                            '(with "spectra" and "energies")')
+        rows = np.setdiff1d(np.arange(n), ex_s)
+        cols = np.setdiff1d(np.arange(m), ex_e)
+        if rows.size == 0 or cols.size == 0:
+            raise ValueError('outliers excludes all samples or features')
+        sig = np.asarray(sigma, dtype=float)
+        if sig.ndim:
+            sig = np.broadcast_to(sig, (n, m))
+    if rows is None:
+        args = (C, ST, D_actual, D_calculated)
+        args_s, sig_all, sig_s = args, sigma, sigma
+    else:
+        C_ = None if C is None else np.asanyarray(C)
+        ST_ = None if ST is None else np.asanyarray(ST)[:, cols]
+        args = (None if C_ is None else C_[rows], ST_,
+                D_actual[np.ix_(rows, cols)],
+                D_calculated[np.ix_(rows, cols)])
+        args_s = (C_, ST_, D_actual[:, cols], D_calculated[:, cols])
+        sig_all = sig[np.ix_(rows, cols)] if sig.ndim else sigma
+        sig_s = sig[:, cols] if sig.ndim else sigma
     report = {
         'mse': mse(*args),
         'r_factor': r_factor(*args),
         'lof': lof(*args),
         'variance_explained': variance_explained(*args),
-        'chi_square': chi_square(*args, sigma=sigma),
-        'reduced_chi_square': reduced_chi_square(*args, sigma=sigma),
-        'r_factor_per_sample': r_factor(*args, axis=1),
-        'lof_per_sample': lof(*args, axis=1),
-        'chi_square_per_sample': chi_square(*args, sigma=sigma, axis=1),
+        'chi_square': chi_square(*args, sigma=sig_all),
+        'reduced_chi_square': reduced_chi_square(*args, sigma=sig_all),
+        'r_factor_per_sample': r_factor(*args_s, axis=1),
+        'lof_per_sample': lof(*args_s, axis=1),
+        'chi_square_per_sample': chi_square(*args_s, sigma=sig_s, axis=1),
         'reduced_chi_square_per_sample': reduced_chi_square(
-            *args, sigma=sigma, axis=1),
+            *args_s, sigma=sig_s, axis=1),
     }
+    if rows is not None:
+        report['excluded_samples'] = np.setdiff1d(np.arange(n), rows)
+        report['excluded_features'] = np.setdiff1d(np.arange(m), cols)
     return report

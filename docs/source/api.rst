@@ -161,6 +161,19 @@ Classes
     pymcr.noise.separable_sigma
     pymcr.noise.floor_sigma
 
+:mod:`pymcr.outliers`: Bad spectra and glitches
+-----------------------------------------------
+
+.. automodule:: pymcr.outliers
+
+.. currentmodule:: pymcr.outliers
+
+.. autosummary::
+
+    pymcr.outliers.neighbour_outliers
+    pymcr.outliers.residual_outliers
+    pymcr.outliers.outlier_sigma
+
 :mod:`pymcr.fileio`: Spectra stored as columns in text files
 -------------------------------------------------------------
 
