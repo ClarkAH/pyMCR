@@ -13,6 +13,8 @@ Unreleased
 
 **Possibly result-changing for existing code**
 
+-   Requires Python >= 3.10 (``python_requires``; tested with 3.10-3.13,
+    NumPy 2.2-2.5 and SciPy 1.15-1.18)
 -   Initial C / S^T estimates (caller-provided or automatic) are now passed
     through the constraints before the first iteration (on a copy; ``c_fix`` /
     ``st_fix`` components keep their values). Previously the first

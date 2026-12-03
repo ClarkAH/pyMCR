@@ -163,23 +163,21 @@ What it **does not** do:
 Dependencies
 ------------
 
-**Note**: These are the developmental system specs. Older versions of certain
-packages may work.
+**Note**: These are the versions tested by the continuous integration
+(GitHub Actions) and in development. Older versions of NumPy and SciPy may
+work.
 
--   python >= 3.4
+-   python >= 3.10
 
-    - Tested with 3.4.6, 3.5.4, 3.6.3, 3.6.5, 3.7.1; the current development
-      version with 3.12
+    - Tested with 3.10, 3.11, 3.12 and 3.13
 
--   numpy (1.9.3)
+-   numpy
 
-    - Tested with 1.12.1, 1.13.1, 1.13.3, 1.14.3, 1.14.6; the current
-      development version with 2.4
+    - Tested with 2.2 (Python 3.10) to 2.5
 
--   scipy (1.0.0)
+-   scipy
 
-    - Tested with 1.0.0, 1.0.1, 1.1.0; the current development version
-      with 1.17
+    - Tested with 1.15 (Python 3.10) to 1.18
 
 -   matplotlib, optional: plots in ``pymcr.simplisma`` and the example
     notebooks

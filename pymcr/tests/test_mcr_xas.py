@@ -1,7 +1,6 @@
 """ McrAR: bug fixes, spa/efa initialization, weighted ALS (sigma), MVR,
 and MCR-BANDS """
 import logging
-import warnings
 
 import numpy as np
 from numpy.testing import assert_allclose, assert_array_equal

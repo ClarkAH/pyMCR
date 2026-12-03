@@ -9,6 +9,9 @@ import logging as _logging
 
 from ._version import __version__
 
+__all__ = ['mcr', 'constraints', 'metrics', 'regressors', 'condition',
+           'simplisma', '__version__']
+
 # Libraries should not configure logging (level, handlers) on import: that is
 # the application's choice. Only a NullHandler is added, so by default only
 # warnings are shown. Functions with verbose=True print their messages

@@ -5,11 +5,10 @@ Testing external regressors if library if installed
 
 import numpy as np
 
-from numpy.testing import (assert_equal, assert_array_equal, 
-                           assert_allclose)
+from numpy.testing import assert_allclose
 
 try:
-    from sklearn.linear_model import LinearRegression, Ridge
+    from sklearn.linear_model import LinearRegression
 except:
     flag_sklearn = False
 else:

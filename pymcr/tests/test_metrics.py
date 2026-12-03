@@ -5,8 +5,7 @@ Testing pymcr.metrics
 
 import numpy as np
 
-from numpy.testing import (assert_equal, assert_array_equal,
-                           assert_allclose)
+from numpy.testing import assert_equal, assert_allclose
 
 import pytest
 

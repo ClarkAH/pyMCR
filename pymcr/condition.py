@@ -1,5 +1,4 @@
 """ Functions to condition / preprocess data """
-import numpy as _np
 
 __all__ = ['standardize']
 
